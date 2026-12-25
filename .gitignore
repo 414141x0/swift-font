@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj/
+DerivedData/
+Package.resolved
+__pycache__/
+# Fonts, texts and cases that tests read
+Tests/Samples
+# Packages that are changed along with this one
+Packages
+Local/

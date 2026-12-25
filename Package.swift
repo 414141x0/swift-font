@@ -1,0 +1,213 @@
+// swift-tools-version: 6.4
+
+import PackageDescription
+
+let safeSettings: [SwiftSetting] = [
+    .enableExperimentalFeature("Lifetimes"),
+    .swiftLanguageMode(.v6),
+    .strictMemorySafety(),
+]
+
+let package = Package(
+    name: "SwiftFont",
+    platforms: [
+        .macOS("27.0"),
+    ],
+    products: [
+        .library(name: "FontCore", targets: ["FontCore"]),
+        .library(name: "FontUnicode", targets: ["FontUnicode"]),
+        .library(name: "FontParser", targets: ["FontParser"]),
+        .library(name: "FontShaper", targets: ["FontShaper"]),
+        .library(name: "FontPhrases", targets: ["FontPhrases"]),
+        .library(name: "FontLayout", targets: ["FontLayout"]),
+        .library(name: "FontRules", targets: ["FontRules"]),
+        .library(name: "FontSystem", targets: ["FontSystem"]),
+        .library(name: "FontHinting", targets: ["FontHinting"]),
+        .library(name: "FontGraphics", targets: ["FontGraphics"]),
+        .library(name: "FontDrawing", targets: ["FontDrawing"]),
+        .library(name: "FontText", targets: ["FontText"]),
+        .library(name: "FontCoreText", targets: ["FontCoreText"]),
+        .library(name: "FontGPU", targets: ["FontGPU"]),
+        .library(name: "FontSubsetter", targets: ["FontSubsetter"]),
+        .library(name: "FontBuilding", targets: ["FontBuilding"]),
+        .library(name: "FontCABI", targets: ["FontCABI"]),
+        .executable(name: "swift-shape", targets: ["FontShapeTool"]),
+        .library(name: "SwiftFont", targets: ["SwiftFont"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.0"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.1.0"),
+    ],
+    targets: [
+        // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
+        .target(
+            name: "FontCore",
+            dependencies: [.product(name: "Raster", package: "swift-cg")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontUnicode",
+            dependencies: ["FontCore", .product(name: "SIMDKit", package: "swift-simd")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontParser",
+            dependencies: ["FontCore", "FontUnicode"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontShaper",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", .product(name: "SIMDKit", package: "swift-simd")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontPhrases",
+            dependencies: ["FontUnicode"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontLayout",
+            dependencies: ["FontCore", "FontUnicode", "FontPhrases", "FontParser", "FontShaper", .product(name: "SIMDKit", package: "swift-simd")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontRules",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontHinting",
+            dependencies: ["FontCore", "FontParser", "FontUnicode"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontGraphics",
+            dependencies: ["FontCore", "FontParser", "FontHinting", .product(name: "Raster", package: "swift-cg"), .product(name: "SIMDKit", package: "swift-simd")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontDrawing",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", .product(name: "SIMDKit", package: "swift-simd")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontText",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontGraphics", "FontDrawing"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontCoreText",
+            dependencies: [.product(name: "CG", package: "swift-cg"), "FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", "FontDrawing", "FontText", "FontSystem"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontGPU",
+            dependencies: ["FontCore", "FontParser", "FontGraphics", "FontLayout", "FontDrawing", .product(name: "GPU", package: "swift-gpu")],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontSubsetter",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "FontBuilding",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontGraphics", "FontSubsetter"],
+            swiftSettings: safeSettings
+        ),
+
+        // MARK: - Platform Backend & C/C++ Interop Glue
+        .target(
+            name: "FontSystem",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontText", "FontRules"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "SwiftFont",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontHinting", "FontGraphics", "FontDrawing", "FontText", "FontRules", "FontSystem", "FontSubsetter", "FontBuilding"],
+            swiftSettings: safeSettings
+        ),
+        .target(
+            name: "CFontABI",
+            publicHeadersPath: "include",
+            cSettings: [
+                .unsafeFlags(["-fbounds-safety"], .when(platforms: [.macOS])),
+            ]
+        ),
+        .target(
+            name: "FontCABI",
+            dependencies: [
+                "CFontABI",
+                "FontCore",
+                "FontUnicode",
+                "FontParser",
+                "FontShaper",
+                "FontGraphics",
+                "FontGPU",
+                "FontSubsetter",
+            ],
+            swiftSettings: safeSettings
+        ),
+
+        // MARK: - Benchmark, Corpus Conformance & Live Metal-vs-CPU Pixel-Diff CLI
+        .executableTarget(
+            name: "FontBench",
+            dependencies: [
+                "FontCore",
+                "FontUnicode",
+                "FontParser",
+                "FontShaper",
+                "FontPhrases",
+                "FontLayout",
+                "FontDrawing",
+                "FontRules",
+                "FontSystem",
+                "FontHinting",
+                "FontGraphics",
+                .product(name: "GPU", package: "swift-gpu"),
+                "FontGPU",
+                "FontSubsetter",
+                "FontBuilding",
+                .product(name: "GPUMetal", package: "swift-gpu"),
+            ],
+            swiftSettings: safeSettings
+        ),
+
+        // MARK: - Command Line Tool
+        .executableTarget(
+            name: "FontShapeTool",
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper"],
+            swiftSettings: safeSettings
+        ),
+
+        // MARK: - Tests
+        .testTarget(
+            name: "SwiftFontTests",
+            dependencies: [
+                "FontCore",
+                "FontUnicode",
+                "FontParser",
+                "FontShaper",
+                "FontPhrases",
+                "FontLayout",
+                "FontDrawing",
+                "FontText",
+                "FontCoreText",
+                .product(name: "CG", package: "swift-cg"),
+                "FontRules",
+                "FontSystem",
+                "FontHinting",
+                "FontGraphics",
+                .product(name: "GPU", package: "swift-gpu"),
+                "FontGPU",
+                "FontSubsetter",
+                "FontBuilding",
+                .product(name: "GPUMetal", package: "swift-gpu"),
+                "FontCABI",
+                "SwiftFont",
+            ],
+            swiftSettings: safeSettings
+        ),
+    ]
+)

@@ -1,6 +1,7 @@
 // FontBench/Unpack.swift
 // How long opening compressed fonts and streams takes, and a number that changes if what comes out does.
 
+import ByteCodecs
 import Foundation
 import FontCore
 import FontParser

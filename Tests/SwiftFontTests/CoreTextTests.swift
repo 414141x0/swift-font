@@ -250,19 +250,27 @@ private func box(_ w: CGFloat, _ h: CGFloat) -> CGPath { CGPath(rect: CGRect(x: 
 
     /// Draws both and compares the darkness of all pixels.
     @Test func drawing() throws {
-        for (font, text) in [("Georgia", "Hamburgefonts"), ("HiraginoSans-W3", "漢字"), ("AppleColorEmoji", "😀🎉")] {
-            let (a, b) = strings(text, font, 30)
+        // Every way of the context's to draw letters, and what a clip made of them leaves of a colour.
+        for (font, text, mode) in [("Georgia", "Hamburgefonts", 0), ("HiraginoSans-W3", "漢字", 0), ("AppleColorEmoji", "😀🎉", 0)] + (1...7).map({ ("Georgia", "Hamburg", $0) }) {
+            let isOwn = mode == 0
+            let (a, b) = strings(text, font, 30, [], isOwn ? [:] : [kCTForegroundColorFromContextAttributeName: true])
             let ours = CG.CGContext(data: nil, width: 300, height: 60, bitsPerComponent: 8, bytesPerRow: 1200, space: CG.CGColorSpace(name: CG.CGColorSpace.sRGB)!, bitmapInfo: CG.CGImageAlphaInfo.premultipliedLast.rawValue), c = try #require(ours)
-            c.textPosition = CGPoint(x: 10, y: 15)
+            c.textPosition = CGPoint(x: 10, y: 15); c.setLineWidth(1.5)
+            if !isOwn { c.setFillColor(CG.CGColor(srgbRed: 0, green: 0.4, blue: 0.9, alpha: 1)); c.setStrokeColor(CG.CGColor(srgbRed: 0.8, green: 0, blue: 0, alpha: 1)) }
+            c.setTextDrawingMode(CG.CGTextDrawingMode(rawValue: Int32(mode))!)
             FontCoreText.CTLineDraw(FontCoreText.CTLineCreateWithAttributedString(a), c)
+            if mode > 3 { c.fill(CGRect(x: 0, y: 0, width: 300, height: 25)) }
             let theirs = unsafe CoreGraphics.CGContext(data: nil, width: 300, height: 60, bitsPerComponent: 8, bytesPerRow: 1200, space: CoreGraphics.CGColorSpace(name: CoreGraphics.CGColorSpace.sRGB)!, bitmapInfo: CoreGraphics.CGImageAlphaInfo.premultipliedLast.rawValue), d = try #require(theirs)
             d.setShouldSmoothFonts(false)
-            d.textPosition = .init(x: 10, y: 15)
+            d.textPosition = .init(x: 10, y: 15); d.setLineWidth(1.5)
+            if !isOwn { d.setFillColor(CoreGraphics.CGColor(srgbRed: 0, green: 0.4, blue: 0.9, alpha: 1)); d.setStrokeColor(CoreGraphics.CGColor(srgbRed: 0.8, green: 0, blue: 0, alpha: 1)) }
+            d.setTextDrawingMode(CoreGraphics.CGTextDrawingMode(rawValue: Int32(mode))!)
             CoreText.CTLineDraw(CoreText.CTLineCreateWithAttributedString(b), d)
+            if mode > 3 { d.fill(CoreGraphics.CGRect(x: 0, y: 0, width: 300, height: 25)) }
             let x = try #require(c.data), y = Array(try #require(d.makeImage()?.dataProvider?.data) as Data)
-            if let dir = ProcessInfo.processInfo.environment["SHOW"] { for (n, d) in [("a", x), ("b", y)] { try Data(d).write(to: URL(fileURLWithPath: "\(dir)/\(font)-\(n).rgba")) } }
+            if let dir = ProcessInfo.processInfo.environment["SHOW"] { for (n, d) in [("a", x), ("b", y)] { try Data(d).write(to: URL(fileURLWithPath: "\(dir)/\(font)\(mode)-\(n).rgba")) } }
             let ink = y.reduce(0.0) { $0 + Double($1) }, off = zip(x, y).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) }
-            #expect(ink > 0 && off / ink < 0.15, "\(font): \(off / ink)")
+            #expect(mode == 3 ? ink == 0 && off == 0 : ink > 0 && off / ink < 0.15, "\(font) \(mode): \(off / ink)")
         }
     }
 }

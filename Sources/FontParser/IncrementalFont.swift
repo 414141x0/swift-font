@@ -1,6 +1,7 @@
 // FontParser/IncrementalFont.swift
 // Fonts that start small and grow as text needs them (W3C Incremental Font Transfer).
 
+import ByteCodecs
 import FontCore
 
 /// A font that knows which patches add what to it.
@@ -326,7 +327,7 @@ public struct IncrementalFont: Sendable {
             let old = flags & 1 != 0 ? 0..<0 : face.range(of: tag)
             guard let old else { throw .missingTable(tag) }
             let size = b.u32(at &+ 5)
-            tables.append((tag, try Brotli.decompress(patch.span.extracting(at &+ 9..<end), after: face.data.span.extracting(old), expecting: size, limit: size)))
+            tables.append((tag, try unpacking { () throws(CodecError) in try Brotli.decompress(patch.span.extracting(at &+ 9..<end), after: face.data.span.extracting(old), expecting: size, limit: size) }))
         }
         return write(face, tables, without: seen)
     }
@@ -356,7 +357,7 @@ public struct IncrementalFont: Sendable {
             let head = FontBytes(p.data.span.bytes)
             guard head.tag(0) == Tag(ascii: "ifgk"), p.data.count > 29 else { throw .unknownFormat(UInt32(truncatingIfNeeded: head.u32(0))) }
             try check(head, 9, face, p.patch.source)
-            let size = head.u32(25), all = try Brotli.decompress(p.data.span.extracting(29...), expecting: size, limit: size), a = FontBytes(all.span.bytes)
+            let size = head.u32(25), all = try unpacking { () throws(CodecError) in try Brotli.decompress(p.data.span.extracting(29...), expecting: size, limit: size) }, a = FontBytes(all.span.bytes)
             let isWide = head.u8(8) & 1 != 0, count = a.u32(0), tables = a.u8(4), ids = 5
             let tags = ids &+ count &* (isWide ? 3 : 2), offsets = tags &+ tables &* 4
             let end = offsets &+ (count &* tables &+ 1) &* 4

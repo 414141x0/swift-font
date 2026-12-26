@@ -1,5 +1,6 @@
 // Shaping against cases of the OpenType specification, compressed fonts, subsets, and the C interface.
 
+import ByteCodecs
 import Foundation
 import Testing
 import FontCore

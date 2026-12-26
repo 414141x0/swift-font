@@ -61,7 +61,7 @@ On an Apple M4 Pro, on one core unless it says otherwise:
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-font.git", from: "0.1.0")
+.package(url: "https://github.com/414141x0/swift-font.git", from: "0.3.0")
 ```
 
 and `.product(name: "SwiftFont", package: "swift-font")` to the target. Needs Swift 6.4 and macOS 27. `FontGPU`, `FontCoreText` and the other modules are products of their own.

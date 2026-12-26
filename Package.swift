@@ -37,7 +37,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
         .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.0"),
-        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.1.0"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.3.0"),
     ],
     targets: [
         // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
@@ -53,7 +53,7 @@ let package = Package(
         ),
         .target(
             name: "FontParser",
-            dependencies: ["FontCore", "FontUnicode"],
+            dependencies: ["FontCore", "FontUnicode", .product(name: "ByteCodecs", package: "swift-cg")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -83,17 +83,17 @@ let package = Package(
         ),
         .target(
             name: "FontGraphics",
-            dependencies: ["FontCore", "FontParser", "FontHinting", .product(name: "Raster", package: "swift-cg"), .product(name: "SIMDKit", package: "swift-simd")],
+            dependencies: ["FontCore", "FontParser", "FontHinting", .product(name: "ByteCodecs", package: "swift-cg"), .product(name: "ImageCodecs", package: "swift-cg"), .product(name: "Raster", package: "swift-cg"), .product(name: "SIMDKit", package: "swift-simd")],
             swiftSettings: safeSettings
         ),
         .target(
             name: "FontDrawing",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", .product(name: "SIMDKit", package: "swift-simd")],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", .product(name: "CG", package: "swift-cg"), .product(name: "SIMDKit", package: "swift-simd")],
             swiftSettings: safeSettings
         ),
         .target(
             name: "FontText",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontGraphics", "FontDrawing"],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontGraphics", "FontDrawing", .product(name: "CG", package: "swift-cg")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -108,7 +108,7 @@ let package = Package(
         ),
         .target(
             name: "FontSubsetter",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper"],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", .product(name: "ByteCodecs", package: "swift-cg")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -125,7 +125,7 @@ let package = Package(
         ),
         .target(
             name: "SwiftFont",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontHinting", "FontGraphics", "FontDrawing", "FontText", "FontRules", "FontSystem", "FontSubsetter", "FontBuilding"],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontHinting", "FontGraphics", "FontDrawing", "FontText", "FontRules", "FontSystem", "FontSubsetter", "FontBuilding", .product(name: "ByteCodecs", package: "swift-cg"), .product(name: "ImageCodecs", package: "swift-cg")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -165,6 +165,8 @@ let package = Package(
                 "FontSystem",
                 "FontHinting",
                 "FontGraphics",
+                .product(name: "ByteCodecs", package: "swift-cg"),
+                .product(name: "ImageCodecs", package: "swift-cg"),
                 .product(name: "GPU", package: "swift-gpu"),
                 "FontGPU",
                 "FontSubsetter",
@@ -199,6 +201,8 @@ let package = Package(
                 "FontSystem",
                 "FontHinting",
                 "FontGraphics",
+                .product(name: "ByteCodecs", package: "swift-cg"),
+                .product(name: "ImageCodecs", package: "swift-cg"),
                 .product(name: "GPU", package: "swift-gpu"),
                 "FontGPU",
                 "FontSubsetter",

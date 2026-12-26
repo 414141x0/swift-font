@@ -2,6 +2,7 @@
 
 import FontCore
 import FontParser
+import ImageCodecs
 
 /// Writes what is drawn into it as an SVG document.
 public struct SVGWriter: PaintSink, Sendable {

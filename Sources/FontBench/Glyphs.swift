@@ -7,6 +7,7 @@ import FontGraphics
 import FontLayout
 import FontParser
 import FontShaper
+import ImageCodecs
 
 func writeGlyph(font: String, glyphs: String, ppem: Float, to folder: String, options: [String]) {
     guard let bytes = loadFile(font), let face = try? ShapingFace(data: bytes) else { print("can't read font"); return }

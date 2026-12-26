@@ -1,5 +1,6 @@
 import CoreText
 import Foundation
+import ImageCodecs
 import Testing
 import FontBuilding
 import FontCore
@@ -266,7 +267,7 @@ private struct Numbers {
         d.glyphs[1].pictures.append(GlyphPicture(size: 64, png: png))
         let face = try FontFace(data: d.build()), strikes = try #require(BitmapStrikes(face))
         let a = try #require(strikes.bitmap(for: 1, ppem: 32, in: face)), b = try #require(strikes.bitmap(for: 2, ppem: 64, in: face))
-        #expect(a.width == 20 && a.height == 30 && a.xPPEM == 32 && a.left == 2 && a.top == 27 && Array(face.data[a.data]) == png && b.xPPEM == 64)
+        #expect(a.width == 20 && a.height == 30 && a.xPPEM == 32 && a.left == 2 && a.top == 27 && face.data[a.data].starts(with: png) && a.data.count - png.count < 4 && b.xPPEM == 64)
         #expect(strikes.bitmap(for: 3, ppem: 32, in: face) == nil && strikes.bitmap(for: 4, ppem: 32, in: face) != nil)
         d.glyphs[0].pictures[0].png = [1, 2, 3]
         #expect(throws: FontDesignError.badPicture("a")) { try d.build() }

@@ -1,6 +1,7 @@
 // FontSubsetter/PictureSubsetter.swift
 // Glyphs that are pictures: `CBDT`, `EBDT`, `sbix` and `SVG `.
 
+import ByteCodecs
 import FontCore
 import FontParser
 

@@ -1,5 +1,6 @@
 // FontParser/WOFF.swift
 
+import ByteCodecs
 import FontCore
 
 /// Fonts compressed for the web.
@@ -10,7 +11,7 @@ package enum WOFF {
             let r = 44 &+ i &* 20, at = b.u32(r &+ 4), packed = b.u32(r &+ 8), size = b.u32(r &+ 12)
             guard at &+ packed <= b.count, packed <= size else { throw .damaged }
             var data: [UInt8] = []
-            if packed < size { data = try Inflate.zlib(bytes(b, at..<at &+ packed).span, expecting: size) } else { data.append(b, at..<at &+ size) }
+            if packed < size { data = try unpacking { () throws(CodecError) in try Inflate.zlib(bytes(b, at..<at &+ packed).span, expecting: size) } } else { data.append(b, at..<at &+ size) }
             guard data.count == size else { throw .damaged }
             tables.append((b.tag(r), data))
         }
@@ -61,7 +62,7 @@ package enum WOFF {
     static func unpack2(_ b: borrowing FontBytes, _ index: Int) throws(FontError) -> [UInt8] {
         let list = try Directory(b)
         guard list.fonts.indices.contains(index) else { throw .noSuchFont(index) }
-        let all = try Brotli.decompress(bytes(b, list.packed).span, expecting: list.size), font = list.fonts[index]
+        let all = try unpacking { () throws(CodecError) in try Brotli.decompress(bytes(b, list.packed).span, expecting: list.size) }, font = list.fonts[index]
         guard all.count >= list.size else { throw .damaged }
         var tables: [(tag: Tag, data: [UInt8])] = [], outlines: Outlines?
         for i in font.tables where list.entries[i].tag != .loca || !list.entries[i].isTransformed {
@@ -196,4 +197,9 @@ extension FontCursor {
         let v = u8()
         return v == 253 ? u16() : v == 254 ? u8() &+ 506 : v == 255 ? u8() &+ 253 : v
     }
+}
+
+/// Bytes that can't be unpacked are a mistake in the font.
+@inline(__always) func unpacking(_ body: () throws(CodecError) -> [UInt8]) throws(FontError) -> [UInt8] {
+    do { return try body() } catch { throw .decompressionFailed }
 }

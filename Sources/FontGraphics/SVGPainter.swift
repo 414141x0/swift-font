@@ -2,8 +2,10 @@
 // Draws the parts of SVG that glyphs may use: shapes, gradients, clips, masks,
 // patterns, groups, pictures and references to them. Filters and text are left out.
 
+import ByteCodecs
 import FontCore
 import FontParser
+import ImageCodecs
 
 private enum N {
     static let id = Name("id"), href = Name("href"), style = Name("style"), klass = Name("class"), transform = Name("transform")

@@ -9,6 +9,7 @@ import FontParser
 import FontShaper
 import FontSystem
 import FontUnicode
+import ImageCodecs
 
 func writePageDemo(to folder: String) {
     guard let cascade = SystemFonts.shared.cascade(["Helvetica Neue"]), let serif = SystemFonts.shared.cascade(["New York", "Georgia"]) else { return }

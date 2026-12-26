@@ -1,6 +1,7 @@
 // FontSubsetter/IncrementalFontWriter.swift
 // Splits a font into a small one and patches that add the rest as text needs it (W3C Incremental Font Transfer).
 
+import ByteCodecs
 import FontCore
 import FontParser
 import FontUnicode

@@ -1,6 +1,7 @@
 // FontText/Frame.swift
 // Text that fills a shape, line by line.
 
+public import CG
 import FontCore
 import FontDrawing
 import FontGraphics
@@ -62,6 +63,12 @@ public struct Frame: Sendable {
 
     public func draw<S: PaintSink>(scale: Float = 1, with painter: inout TextPainter, into sink: inout S) {
         for i in lines.indices { lines[i].draw(at: origins[i], scale: scale, with: &painter, into: &sink) }
+    }
+
+    /// Draws it into a context in which y points down.
+    public func draw(in context: CGContext, with painter: inout TextPainter) {
+        let scale = context.pixelsPerPoint
+        ContextSink.draw(into: context) { draw(scale: scale, with: &painter, into: &$0) }
     }
 
     /// The line that holds a byte offset.

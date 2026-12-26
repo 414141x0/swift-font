@@ -1,5 +1,6 @@
 // FontSubsetter/WOFFWriter.swift
 
+import ByteCodecs
 import FontCore
 import FontParser
 

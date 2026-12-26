@@ -3,6 +3,7 @@
 
 import CG
 import FontCore
+import FontDrawing
 import FontGraphics
 import FontLayout
 import FontParser

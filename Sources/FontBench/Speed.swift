@@ -7,6 +7,7 @@ import FontLayout
 import FontShaper
 import FontSystem
 import Foundation
+import ImageCodecs
 
 private func best(_ times: Int, _ body: () -> Void) -> Double {
     var t = Duration.seconds(1000)

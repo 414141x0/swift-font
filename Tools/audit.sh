@@ -11,7 +11,7 @@ flags=(-O -wmo -package-name SwiftFont -parse-as-library -swift-version 6 -enabl
        -enable-experimental-feature Lifetimes -strict-memory-safety -warnings-as-errors -I $out)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages $root/.build/checkouts $root:h)
-targets=(SIMDKit GPU Raster CG FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
+targets=(SIMDKit GPU Raster CG ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
 failed=0
 for m in $targets; do
     sources=($root/Sources/$m(N) $^packages/*/Sources/$m(N))

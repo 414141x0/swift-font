@@ -4,6 +4,7 @@ import Foundation
 import FontGPU
 import GPUMetal
 import GPU
+import ImageCodecs
 import Testing
 import FontCore
 import FontDrawing

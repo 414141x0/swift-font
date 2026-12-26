@@ -43,10 +43,6 @@ public final class CTLine {
     }
 }
 
-extension CGContext {
-    var pixelsPerPoint: Float { let t = ctm; return Float(max((t.a * t.a + t.b * t.b).squareRoot(), (t.c * t.c + t.d * t.d).squareRoot())) }
-}
-
 public final class CTTypesetter {
     var setter: Framesetter
     let source: Source
@@ -115,15 +111,14 @@ public func CTRunGetImageBounds(_ run: CTRun, _ context: CGContext?, _ range: CF
 }
 public func CTRunGetTextMatrix(_ run: CTRun) -> CGAffineTransform { CGAffineTransform(run.run.textMatrix) }
 public func CTRunDraw(_ run: CTRun, _ context: CGContext, _ range: CFRange) {
-    context.saveGState()
-    context.concatenate(context.textMatrix)
-    let scale = context.pixelsPerPoint, glyphs = run.run, range = run.range(range)
-    ContextSink.draw(into: context) { sink in
-        sink.push(AffineTransform2D(xx: 1, yx: 0, xy: 0, yy: -1, dx: 0, dy: 0))
-        painter.withLock { $0.nextFrame(); glyphs.draw(range, at: .zero, scale: scale, with: &$0, into: &sink) }
-        sink.popTransform()
+    context.within(context.textMatrix) {
+        let scale = context.pixelsPerPoint, glyphs = run.run, range = run.range(range)
+        ContextSink.draw(into: context) { sink in
+            sink.push(AffineTransform2D(xx: 1, yx: 0, xy: 0, yy: -1, dx: 0, dy: 0))
+            painter.withLock { $0.nextFrame(); glyphs.draw(range, at: .zero, scale: scale, with: &$0, into: &sink) }
+            sink.popTransform()
+        }
     }
-    context.restoreGState()
 }
 
 // MARK: - Lines
@@ -158,10 +153,7 @@ public func CTLineGetPenOffsetForFlush(_ line: CTLine, _ flushFactor: CGFloat, _
     max(0, Double(line.line.penOffset(flush: min(max(Float(flushFactor), 0), 1), width: Float(flushWidth))))
 }
 public func CTLineDraw(_ line: CTLine, _ context: CGContext) {
-    context.saveGState()
-    context.concatenate(context.textMatrix)
-    line.draw(at: .zero, context)
-    context.restoreGState()
+    context.within(context.textMatrix) { line.draw(at: .zero, context) }
 }
 public func CTLineGetTypographicBounds(_ line: CTLine) -> TypographicBounds { line.line.bounds }
 @discardableResult

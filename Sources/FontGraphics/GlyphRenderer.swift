@@ -4,6 +4,7 @@
 import FontCore
 import FontHinting
 import FontParser
+import ImageCodecs
 
 /// Whether outlines are fitted to rows of pixels, which makes small text sharper on screens with few pixels.
 /// Horizontal positions never change, so glyphs can still be anywhere within a pixel and lines keep their length.

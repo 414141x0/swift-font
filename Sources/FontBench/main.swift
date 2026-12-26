@@ -8,6 +8,7 @@
 //   FontBench glyph <font> <first-last> <ppem> <folder> [tag=value ...] [bold=ems] [slant=ratio]  pictures of glyphs
 //   FontBench pixels                              Metal against the CPU rasterizer
 
+import ByteCodecs
 import Foundation
 import FontCore
 import FontUnicode

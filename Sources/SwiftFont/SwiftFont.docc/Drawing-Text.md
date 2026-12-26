@@ -13,6 +13,12 @@ bitmap.draw(layout, with: &cache)
 let file = PNG.encode(bitmap)
 ```
 
+Into a drawing with shapes and pictures, a layout goes with the context of `CG`, a part of swift-cg:
+
+```swift
+context.draw(layout, at: SIMD2(20, 40), with: &cache)
+```
+
 Colours belong to you: give styles a `tag`, and say what each of them looks like.
 
 ```swift

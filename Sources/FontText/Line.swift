@@ -1,6 +1,7 @@
 // FontText/Line.swift
 // A line of text, ready to be measured, drawn and pointed at.
 
+public import CG
 import FontCore
 import FontDrawing
 import FontGraphics
@@ -435,6 +436,12 @@ public struct Line: Sendable {
         path.moveTo(at(0, 0))
         while x < length, x < step * 50_000 { path.quadTo(control: at(x + step / 2, isUp ? -step : step), to: at(x + step, 0)); x += step; isUp.toggle() }
         return path.stroked(StrokeStyle(width: t * 0.8, cap: .round, join: .round))
+    }
+
+    /// Draws the line into a context in which y points down, its start at `origin` on the baseline.
+    public func draw(at origin: CGPoint, in context: CGContext, with painter: inout TextPainter) {
+        let scale = context.pixelsPerPoint
+        ContextSink.draw(into: context) { draw(at: Point2D(x: Float(origin.x), y: Float(origin.y)), scale: scale, with: &painter, into: &$0) }
     }
 
     /// Shows the characters of a run that leave no mark.

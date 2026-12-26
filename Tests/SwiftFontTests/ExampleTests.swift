@@ -1,5 +1,6 @@
 // The examples in the documentation, with nothing but the one import that they ask for.
 
+import ImageCodecs
 import SwiftFont
 import Testing
 

@@ -555,7 +555,10 @@ public struct TextShaper: ~Copyable {
             while styleEnd <= i, styleRun &+ 1 < runs.count {
                 styleRun &+= 1
                 styleIndex = runs[styleRun].style
-                style = p.styles[styleIndex]
+                let next = p.styles[styleIndex]
+                // A space after text in a font that this style doesn't ask for is one of this style, and as wide as that.
+                if next.fonts.fonts[0] !== first { current = nil }
+                style = next
                 first = style.fonts.fonts[0]; firstNumber = number(of: first)
                 styleEnd = styleRun &+ 1 < runs.count ? runs[styleRun &+ 1].start : n
             }

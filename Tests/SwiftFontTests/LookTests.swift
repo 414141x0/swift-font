@@ -48,6 +48,15 @@ struct LookTests {
         #expect((s[1] * 16).rounded() == s[1] * 16)
     }
 
+    @Test("A space after code in running text is as wide as any other")
+    func spaceAfterCode() throws {
+        let lato = try font("Lato-Regular.ttf"), code = try font("JetBrainsMono-Bold.ttf")
+        var t = StyledText("a x a", TextStyle(FontCascade(lato), size: 20))
+        t.restyle(2..<3) { $0 = TextStyle(FontCascade(code), size: 20) }
+        let l = TextLayout(t)
+        #expect(l.selection(1..<2)[0].width == l.selection(3..<4)[0].width)
+    }
+
     @Test("Edges are straight to the eye")
     func opticalEdges() throws {
         let roboto = try font("Roboto-Regular.ttf")

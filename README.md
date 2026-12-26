@@ -29,6 +29,7 @@ let png = PNG.encode(bitmap)
 - **Shaping**: all scripts of OpenType, and Apple's `morx` and `kerx`
 - **Unicode**: text in two directions, scripts, lines, words, sentences and letters; words in Thai, Lao, Khmer and Burmese
 - **Layout**: optimal and balanced line breaking, justification, hyphenation, lists, small capitals, markup, tabs, vertical and turned text, ruby, columns, text around shapes, truncation
+- **Looks**: letters of other fonts as high as those of the first, quotes and round letters that stand a little outside so that edges look straight, and lines, blocks and Braille that meet from cell to cell, at any line height
 - **Editing**: selection, typing, input methods, undo; a letter typed into a long paragraph shapes only the words around it
 - **Long texts**: 50 MB open in a second, take about ten times their size in memory with every glyph in place, and get another width within a frame
 - **Drawing**: hinting, automatic hinting, distance fields, PNG, JPEG, TIFF, SVG and PDF, glyph atlases and outlines on the GPU

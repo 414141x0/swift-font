@@ -75,3 +75,8 @@ Everything else is there when it is needed: axes, kerning, anchors for marks, fe
 - ``TranslatedText``
 - ``TableField``
 - ``TableWriter``
+
+### Cells
+
+- ``FontDesign/cells(_:)``
+- ``LetterCell``

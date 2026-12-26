@@ -132,11 +132,11 @@ struct Looks: Sendable {
 /// What a paragraph's style has to say about where its lines go. Reading this counts no references, so it is quick.
 struct ParagraphPlaces: BitwiseCopyable, Sendable {
     let firstIndent, startIndent, endIndent, before, after, groupSpacing, lineSpacing: Float, group: Int
-    let alignment: TextAlignment, wrapping: LineWrapping, justifiesLastLine, stretchesArabic, isInList, changesHeight: Bool
+    let alignment: TextAlignment, wrapping: LineWrapping, edges: OpticalEdges, justifiesLastLine, stretchesArabic, isInList, changesHeight: Bool
     init(_ s: ParagraphStyle) {
         firstIndent = s.firstLineIndent; startIndent = s.fullStartIndent; endIndent = s.endIndent
         before = s.spacingBefore; after = s.spacingAfter; groupSpacing = s.groupSpacing; group = s.group
-        alignment = s.alignment; wrapping = s.wrapping; justifiesLastLine = s.justifiesLastLine; stretchesArabic = s.stretchesArabic; isInList = s.list != nil
+        alignment = s.alignment; wrapping = s.wrapping; edges = s.opticalEdges; justifiesLastLine = s.justifiesLastLine; stretchesArabic = s.stretchesArabic; isInList = s.list != nil
         lineSpacing = max(min(s.lineSpacing, s.maximumLineSpacing), s.minimumLineSpacing); changesHeight = s.lineHeightMultiple > 0 || s.minimumLineHeight > 0 || s.maximumLineHeight > 0
     }
     func end(in width: Float) -> Float { ParagraphStyle.endIndent(endIndent, in: width) }
@@ -275,10 +275,10 @@ extension Paragraph {
 
 /// What is asked of a font for every paragraph.
 struct FontFacts: Sendable {
-    let metrics: FontMetrics, coversASCII: Bool
+    let metrics: FontMetrics, coversASCII: Bool, letters: LetterSize
     private let hasSpace: Bool, hasFixedSpace: Bool
     init(_ font: TextFont) {
-        metrics = font.metrics; coversASCII = font.coversASCII
+        metrics = font.metrics; coversASCII = font.coversASCII; letters = font.letters
         hasSpace = !font.hasColor && font.glyph(for: 0x20) != 0; hasFixedSpace = !font.hasColor && font.glyph(for: 0xA0) != 0
     }
     /// Whether it has a space, or one that doesn't break, that goes with text.
@@ -297,6 +297,7 @@ public struct TextShaper: ~Copyable {
     var scalars: [UInt32] = []
     var boundaries: [TextBoundary] = []
     var found: [WordShapes.Word] = []
+    var hangs: [HangKey: GlyphHang] = [:]
     /// Where lines may start in the paragraph being made.
     var lineStarts: [Int32] = []
     /// All fonts of the texts shaped lately.
@@ -500,7 +501,7 @@ public struct TextShaper: ~Copyable {
         if p.fonts.count != fonts.count { p.fonts = fonts }
         if !isSimple || !itemizePlainly(&p, contents) { itemize(&p, scalars, contents) }
         for k in p.items.indices {
-            (p.items[k].ascent, p.items[k].descent) = p.extent(facts[p.items[k].font].metrics, p.items[k].style, p.items[k].gravity, isBox: p.items[k].kind == .box)
+            (p.items[k].ascent, p.items[k].descent) = p.extent(facts[p.items[k].font].metrics, p.items[k].style, p.items[k].gravity, scale: p.items[k].scale, isBox: p.items[k].kind == .box)
         }
         shapeItems(&p, scalars.span)
         findOpportunities(&p, scalars.span)
@@ -518,7 +519,8 @@ public struct TextShaper: ~Copyable {
         guard facts[k].coversASCII else { return false }
         if contents.contains(.controls) { for i in 0..<n where p.text[i] < 0x20 { return false } }
         if contents.contains(.beyondASCII) {
-            for i in 0..<n where p.text[i] > 0x7E && p.fonts[k].glyph(for: p.text[i]) == 0 { return false }
+            let hasCells = p.styles[p.firstStyle].fonts.cells != nil
+            for i in 0..<n where p.text[i] > 0x7E && (p.fonts[k].glyph(for: p.text[i]) == 0 || hasCells && FontCascade.isCell(p.text[i])) { return false }
         }
         p.items = [TextItem(kind: .text, gravity: .south, level: 0, script: contents.contains(.letters) ? .latin : .common, scalars: 0..<n,
                             style: p.firstStyle, scale: p.styles[p.firstStyle].size / facts[k].metrics.unitsPerEm, font: k)]
@@ -571,7 +573,7 @@ public struct TextShaper: ~Copyable {
                     if c &- 0x20 < 0x5F, first.coversASCII {}
                     else if c < 0x300 || c &- 0x2010 < 0x18 { if c < 0x20 || c &- 0x7F <= 0x21 || first.glyph(for: c) == 0 { break } }
                     else if c == 0x200C || c == 0x200D { if e == i { break } }
-                    else if first.glyph(for: c) == 0 || Self.isSpecial(c) { break }
+                    else if first.glyph(for: c) == 0 || Self.isSpecial(c) || style.fonts.cells != nil && FontCascade.isCell(c) { break }
                     if !levels.isEmpty, levels[e] != level { break }
                     e &+= 1
                 }
@@ -630,9 +632,10 @@ public struct TextShaper: ~Copyable {
                     items[k].scalars = items[k].scalars.lowerBound..<range.upperBound
                     return
                 }
+                var size = style.size
+                if style.fonts.sizing == .matched, font != firstNumber, kind == .text { size = facts[font].letters.size(facts[firstNumber].letters, at: size, script) }
                 items.append(TextItem(
-                    kind: kind, gravity: gravity, level: level, script: script, scalars: range, style: styleIndex,
-                    scale: style.size / facts[font].metrics.unitsPerEm, font: font))
+                    kind: kind, gravity: gravity, level: level, script: script, scalars: range, style: styleIndex, scale: size / facts[font].metrics.unitsPerEm, font: font))
             }
         }
         p.items = items
@@ -864,8 +867,9 @@ public struct TextShaper: ~Copyable {
 
 extension Paragraph {
     /// How much room a line needs above and below its baseline for text or a box.
-    func extent(_ m: FontMetrics, _ styleIndex: Int, _ gravity: TextGravity, isBox: Bool) -> (ascent: Float, descent: Float) {
-        let size = styles[styleIndex].lineSize ?? styles[styleIndex].size, s = size / m.unitsPerEm
+    /// - Parameter scale: That of the font, if it isn't as large as the style says.
+    func extent(_ m: FontMetrics, _ styleIndex: Int, _ gravity: TextGravity, scale: Float? = nil, isBox: Bool) -> (ascent: Float, descent: Float) {
+        let size = styles[styleIndex].lineSize ?? styles[styleIndex].size, s = styles[styleIndex].fonts.sizing == .matched && styles[styleIndex].lineSize == nil ? scale ?? size / m.unitsPerEm : size / m.unitsPerEm
         var up = m.ascender * s, down = -m.descender * s, gap = m.lineGap * s
         if isBox, let box = styles[styleIndex].box { up = box.ascent; down = box.descent; gap = 0 }
         else if base.isAcross {
@@ -880,6 +884,12 @@ extension Paragraph {
         }
         let raised = styles[styleIndex].baselineOffset
         return (up + raised, down - raised)
+    }
+    /// How large an item is. It says how large a unit of its font is, which is exact for the size of its style and for whole sixteenths.
+    @inline(__always) func size(of item: TextItem, _ style: borrowing TextStyle) -> Float {
+        if style.fonts.sizing == .asStyled { return style.size }
+        let size = item.scale * fonts[item.font].metrics.unitsPerEm
+        return abs(size - style.size) < 0.01 ? style.size : (size * 16).rounded() / 16
     }
     /// How high a line is that has nothing on it.
     func emptyExtent(at scalar: Int) -> (ascent: Float, descent: Float) {

@@ -17,6 +17,8 @@ public final class TextFont: Sendable {
     public let hasColor: Bool
     /// Whether glyphs are spaced or drawn differently at each size, by the font's own wish.
     public let adaptsToSize: Bool
+    /// How large its letters are, to compare with those of others.
+    let letters: LetterSize
     /// Whether the font has all letters, digits and signs of ASCII.
     let coversASCII: Bool
 
@@ -31,6 +33,7 @@ public final class TextFont: Sendable {
         var coversASCII = true
         for c in UInt32(0x20)..<0x7F where face.glyph(for: c) == 0 { coversASCII = false }
         self.coversASCII = coversASCII
+        letters = LetterSize(metrics, shaping)
     }
 
     public convenience init(data: [UInt8], index: Int = 0, axes: [(Tag, Float)] = []) throws(FontError) {
@@ -121,9 +124,51 @@ struct FontAnswers: Sendable {
     }
 }
 
+/// How large the letters of the other fonts are next to those of the first.
+public enum FallbackSizing: UInt8, Sendable {
+    /// As the style says. Fonts fill the same size differently, so that a word in another font can look too large or too small.
+    case asStyled
+    /// Small letters are as high as those of the first font, and ideographs as wide: as its own if it has some, and otherwise as wide as the size says, or
+    /// about two letters if all of its letters are equally wide.
+    case matched
+}
+
+/// How large the letters of a font are, as a part of its size. 0 is what it doesn't have.
+struct LetterSize: BitwiseCopyable, Sendable {
+    /// How high an `x` is, and how wide 水 is.
+    private var small: Float = 0, ideograph: Float = 0
+    /// How wide ideographs of others are to be, if it has none.
+    private var wanted: Float = 1
+
+    init(_ m: FontMetrics, _ font: ShapingFont) {
+        let em = m.unitsPerEm
+        if font.face.glyph(for: 0x78) != 0 { small = m.xHeight / em }
+        let water = font.face.glyph(for: 0x6C34)
+        if water != 0 { ideograph = Float(font.horizontalAdvance(of: water)) / em }
+        let letter = font.face.glyph(for: 0x30)
+        // Not higher than the highest letters with their accents, so that lines don't get higher.
+        if m.isFixedPitch, letter != 0 { wanted = min(1.5 * m.capHeight, 2 * Float(font.horizontalAdvance(of: letter))) / em }
+    }
+    /// The size at which this font goes with another one at `size`. In sixteenths of a point, so that glyphs can be kept.
+    func size(_ first: LetterSize, at size: Float, _ script: Script) -> Float {
+        let ratio: Float
+        switch script {
+        case .han, .hiragana, .katakana, .hangul, .bopomofo: ratio = ideograph > 0 ? (first.ideograph > 0 ? first.ideograph : first.wanted) / ideograph : 1
+        default: ratio = small > 0 && first.small > 0 ? first.small / small : 1
+        }
+        // Whatever goes beyond this is a mistake in one of the fonts.
+        guard ratio > 0.5, ratio < 2, abs(ratio - 1) > 0.01 else { return size }
+        return max((size * ratio * 16).rounded(), 1) / 16
+    }
+}
+
 /// Fonts in order of preference. Each character is drawn with the first that has it.
 public struct FontCascade: Sendable {
     public var fonts: [TextFont]
+    public var sizing = FallbackSizing.asStyled
+    /// Draws lines, blocks and dots that fill a cell of the first font (U+2500 to 259F and U+2800 to 28FF), before all others. In other fonts they rarely
+    /// meet, as each has its own idea of how high a line is.
+    public var cells: TextFont?
     /// Asked when none of `fonts` has a character, for example to search the system's fonts.
     public var fallback: (@Sendable (FallbackRequest) -> TextFont?)?
 
@@ -135,10 +180,12 @@ public struct FontCascade: Sendable {
     public init(_ font: TextFont) { fonts = [font]; fallback = nil }
 
     func isSame(as other: FontCascade) -> Bool {
-        guard fonts.count == other.fonts.count else { return false }
+        guard fonts.count == other.fonts.count, sizing == other.sizing, cells === other.cells else { return false }
         for i in fonts.indices where fonts[i] !== other.fonts[i] { return false }
         return true
     }
+
+    @inline(__always) static func isCell(_ c: UInt32) -> Bool { c &- 0x2500 < 0xA0 || c &- 0x2800 < 0x100 }
 
     /// Picks the font for the user-perceived character at `range`. Nothing if it is to be the one that drew what is before.
     func font(
@@ -147,6 +194,7 @@ public struct FontCascade: Sendable {
         let c = scalars[range.lowerBound]
         // The usual case, decided without looking anything up twice.
         if range.count == 1, c < 0x2000, fonts[0].glyph(for: c) != 0 { return fonts[0] }
+        if let cells, range.count == 1, Self.isCell(c), cells.glyph(for: c) != 0 { return cells }
         let p = ShapingProperties(c)
         if range.count == 1, p.generalCategory == .control || p.isDefaultIgnorable { return nil }
 

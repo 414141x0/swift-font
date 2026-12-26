@@ -19,6 +19,7 @@ public struct LayoutCache: ~Copyable {
             h.combine(text.utf8)
             for (start, s) in zip(text.styles.starts, text.styles.values) {
                 h.combine(start); h.combine(s.size); h.combine(s.tag); h.combine(s.features); h.combine(s.language)
+                h.combine(s.fonts.sizing)
                 for f in s.fonts.fonts { h.combine(ObjectIdentifier(f)) }
             }
             h.combine(options.isVertical); h.combine(options.maximumLines); h.combine(options.maximumHeight)

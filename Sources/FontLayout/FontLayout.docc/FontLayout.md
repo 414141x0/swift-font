@@ -13,6 +13,7 @@ Make a ``StyledText``, lay it out with ``TextLayout``, or let people change it w
 - ``StyledText``
 - ``TextStyle``
 - ``ParagraphStyle``
+- ``OpticalEdges``
 - ``InlineBox``
 - ``MarkupElement``
 - ``Hyphenator``
@@ -42,6 +43,7 @@ Make a ``StyledText``, lay it out with ``TextLayout``, or let people change it w
 
 - ``TextFont``
 - ``FontCascade``
+- ``FallbackSizing``
 - ``FontLibrary``
 - ``FontQuery``
 - ``FontDescription``

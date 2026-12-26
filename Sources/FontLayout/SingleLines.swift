@@ -255,7 +255,7 @@ extension TextLayout {
             let kind: LineRun.Kind = switch f.kind { case .text: .text; case .tab: .tab; case .box: .box; case .hyphen, .ellipsis: .mark }
             func add(_ glyphs: Range<Int>, _ scalars: Range<Int>, _ style: Int, _ x: Double, _ width: Float) {
                 let s = p.styles[style]
-                let run = LineRun(kind: kind, text: p.offsets[scalars.lowerBound]..<p.offsets[min(scalars.upperBound, p.text.count)], tag: s.tag, font: p.fonts[item.font], size: s.size,
+                let run = LineRun(kind: kind, text: p.offsets[scalars.lowerBound]..<p.offsets[min(scalars.upperBound, p.text.count)], tag: s.tag, font: p.fonts[item.font], size: p.size(of: item, s),
                                    baselineOffset: s.baselineOffset, x: Float(x), width: width, isRightToLeft: item.level & 1 == 1, gravity: item.gravity, isCentered: p.base.isAcross,
                                    box: kind == .box ? s.box : nil, glyphs: GlyphIndices(glyphs))
                 if out.isEmpty || !out[out.count &- 1].join(run) { out.append(run) }

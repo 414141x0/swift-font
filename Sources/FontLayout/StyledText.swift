@@ -198,6 +198,8 @@ public struct ParagraphStyle: Equatable, Sendable {
     public var lineBreaking = LineBreakOptions()
     /// Breaks Chinese and Japanese lines between phrases rather than anywhere, as suits headings and short texts.
     public var keepsPhrases = false
+    /// What stands a little outside of the lines, so that their ends look straight. It suits headings most. Lines are broken as if nothing did.
+    public var opticalEdges: OpticalEdges = []
     /// Divide words at the ends of lines, each by the first of these for its language. Text that doesn't say what language it is
     /// in goes by the first of all. Soft hyphens work without.
     public var hyphenators: [Hyphenator] = []

@@ -645,7 +645,12 @@ public struct TextLayout: Sendable {
             let indent = line.scalars.lowerBound == 0 ? style.firstIndent : 0
             let room = container - style.startIndent - style.end(in: container) - indent
             var slack = room - line.width
-            var alignment = style.alignment
+            var alignment = style.alignment, hang: Float = 0
+            if !style.edges.isEmpty, !options.isVertical {
+                if known != line.paragraph { p = paragraphs[line.paragraph].whole; known = line.paragraph }
+                let h = p.hang(of: line, fragments(of: line, p), style.edges, &shaper)
+                hang = h.left; slack += h.left + h.right
+            }
             if alignment == .justified {
                 // Lines the text itself ends stay as they are.
                 let position = line.scalars.upperBound
@@ -662,7 +667,7 @@ public struct TextLayout: Sendable {
                 alignment = .start
             }
             let isRight = line.isRightToLeft
-            let left = isRight ? style.end(in: container) : style.startIndent + indent
+            let left = (isRight ? style.end(in: container) : style.startIndent + indent) - hang
             let x: Float = switch alignment {
             case .left: left
             case .right: left + slack
@@ -762,7 +767,7 @@ public struct TextLayout: Sendable {
             let style = p.styles[item.style]
             var pen = line.x + f.x
             let turn = QuarterTurn(item.gravity, vertical: options.isVertical)
-            let font = p.fonts[item.font], m = font.metrics
+            let font = p.fonts[item.font], m = font.metrics, size = p.size(of: item, style)
             // On a centre line, letters sit so that it goes through their middle.
             let half = p.base.isAcross && !item.gravity.isAcross ? (m.ascender + m.descender) * item.scale / 2 : 0
             let raised = style.baselineOffset + (item.gravity == .north ? half : -half)
@@ -773,7 +778,7 @@ public struct TextLayout: Sendable {
                 let tag = p.styles[p.styleIndex(at: cluster)].tag
                 let along = pen + Double(glyph.along), up = Double(raised + glyph.across)
                 let x = options.isVertical ? center + up : along, y = options.isVertical ? along : line.baseline - up
-                body(PlacedGlyph(glyph: GlyphID(rawValue: glyph.id), font: font, size: style.size, x: x, y: y, turn: turn, isMarker: false,
+                body(PlacedGlyph(glyph: GlyphID(rawValue: glyph.id), font: font, size: size, x: x, y: y, turn: turn, isMarker: false,
                                  tag: tag, textOffset: p.offsets[cluster]))
                 pen += Double(advance(glyph, on: line))
             }

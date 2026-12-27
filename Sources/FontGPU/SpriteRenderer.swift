@@ -49,22 +49,21 @@ public struct SpriteBatch: Sendable {
 
 /// Owns copies of the atlases on the GPU, and keeps them up to date.
 public struct SpriteRenderer<Device: GPUDevice>: ~Copyable {
-    private let pipeline: GPUPipeline
+    private let device: Device, pipeline: GPUPipeline
     private var masks: [GPUTexture] = []
     private var colors: [GPUTexture] = []
     private let pageSize: Int
-    private var frames: GPUFrameBuffer
 
-    /// `target` is the format of what will be drawn into, and `framesInFlight` how many frames the GPU may be behind.
-    public init(_ device: inout Device, pageSize: Int, target: GPUPixelFormat = .bgra8, framesInFlight: Int = 3) throws(GPUError) {
+    /// `target` is the format of what will be drawn into.
+    public init(_ device: Device, pageSize: Int, target: GPUPixelFormat = .bgra8) throws(GPUError) {
         precondition(pageSize > 0)
         self.pageSize = pageSize
-        frames = GPUFrameBuffer(framesInFlight: framesInFlight)
+        self.device = device
         pipeline = try device.makePipeline(GPUPipelineDescriptor(source: SpriteShader.metal, vertex: "sprite_vertex", fragment: "sprite_fragment", target: target))
     }
 
     /// Sends what is new in the atlases to the GPU. Only what has changed is copied.
-    public mutating func update(from cache: inout GlyphCache, with device: inout Device) throws(GPUError) {
+    public mutating func update(from cache: inout GlyphCache) throws(GPUError) {
         var changes: [(isColor: Bool, page: Int, rect: PixelRect)] = []
         cache.takeChanges { changes.append(($0, $1, $2)) }
         for c in changes {
@@ -88,18 +87,15 @@ public struct SpriteRenderer<Device: GPUDevice>: ~Copyable {
         }
     }
 
-    /// Everything needed to draw a batch on something `width` by `height` pixels big. Give it to the device.
-    public mutating func command(for batch: SpriteBatch, width: Int, height: Int, with device: inout Device) throws(GPUError) -> GPUDraw {
-        let buffer = try frames.next(batch.records.span.bytes, with: &device)
+    /// Everything needed to draw a batch on something `width` by `height` pixels big. Give it to the device with what you submit next.
+    public mutating func command(for batch: SpriteBatch, width: Int, height: Int) throws(GPUError) -> GPUDraw {
         // The arguments: the sprites, the size of the target, and 16 places for textures of each kind.
-        var arguments = GPUArguments()
-        arguments.append(buffer.address)
-        arguments.append(SIMD2(Float(width), Float(height)))
+        var arguments = GPUArguments(try device.temporary(batch.records.span), SIMD2(Float(width), Float(height)))
         // Places without a texture are never read.
         for list in [masks, colors] {
-            for i in 0..<SpriteRendererLimits.pages { arguments.append(i < list.count ? try device.address(of: list[i]) : GPUAddress(rawValue: 0)) }
+            for i in 0..<SpriteRendererLimits.pages { arguments.append(i < list.count ? list[i] : .none) }
         }
-        return GPUDraw(pipeline, instanceCount: batch.count, arguments: arguments, buffers: [buffer], textures: masks + colors)
+        return GPUDraw(pipeline, instanceCount: batch.count, arguments)
     }
 }
 

@@ -128,13 +128,12 @@ struct OutlineStore: ~Copyable {
 ///
 /// The winding number is integrated over the pixel, from the left edge of the glyph's box to infinity. This can be done exactly for each piece on its own, with bands in one direction only.
 public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
-    private let pipeline: GPUPipeline
+    private let device: Device, pipeline: GPUPipeline
     var store = OutlineStore()
-    private var table: GPUBuffer?
+    private var table: GPUArray<OutlineHeader.Words>?
     /// How many headers the GPU has.
     private var sent = 0
     private var arena = GPUArena(chunk: 256 << 10)
-    private var frames: GPUFrameBuffer
     private let limit: Int
 
     /// Goes up when outlines had to be thrown away. Batches from before that must be made again.
@@ -145,10 +144,9 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
 
     /// - Parameters:
     ///   - target: The format of what will be drawn into.
-    ///   - framesInFlight: How many frames the GPU may be behind.
     ///   - memoryLimit: When the outlines take more bytes than this, `trim` starts over.
-    public init(_ device: inout Device, target: GPUPixelFormat = .bgra8, framesInFlight: Int = 3, memoryLimit: Int = 32 << 20) throws(GPUError) {
-        frames = GPUFrameBuffer(framesInFlight: framesInFlight)
+    public init(_ device: Device, target: GPUPixelFormat = .bgra8, memoryLimit: Int = 32 << 20) throws(GPUError) {
+        self.device = device
         limit = memoryLimit
         pipeline = try device.makePipeline(GPUPipelineDescriptor(source: OutlineShader.metal, vertex: "outline_vertex", fragment: "outline_fragment", target: target))
     }
@@ -157,8 +155,8 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
     public mutating func trim() {
         store.nextFrame()
         if arena.byteCount &+ store.words.count &* 12 <= limit { return }
-        for b in arena.takeAll() { frames.retire(b) }
-        if let table { frames.retire(table) }
+        arena.removeAll(with: device)
+        if let table { device.release(table) }
         table = nil; sent = 0
         store.removeAll()
     }
@@ -175,41 +173,33 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
         _ layout: borrowing TextLayout, at origin: LayoutPoint = .zero, scale: Float = 1, color: (Int) -> RGBA, to batch: inout OutlineBatch, others: (PlacedGlyph) -> Void = { _ in }
     ) { store.append(layout, at: origin, scale: scale, color: color, to: &batch, others: others) }
 
-    /// Everything needed to draw a batch on something `width` by `height` pixels big. Give it to the device.
+    /// Everything needed to draw a batch on something `width` by `height` pixels big. Give it to the device with what you submit next.
     /// - Parameter camera: Applied to everything at the end. Scrolling, zooming and turning need nothing else.
     public mutating func command(
-        for batch: OutlineBatch, width: Int, height: Int, camera: AffineTransform2D = .identity, with device: inout Device
+        for batch: OutlineBatch, width: Int, height: Int, camera: AffineTransform2D = .identity
     ) throws(GPUError) -> GPUDraw {
         precondition(batch.count == 0 || batch.generation == generation, "the batch has outlines that are gone")
         while let new = store.waiting.last {
             var header = new.header
-            header.data = try arena.append(store.words.span.extracting(new.words).bytes, with: &device).rawValue
+            header.data = try arena.append(store.words.span.extracting(new.words).bytes, with: device).rawValue
             store.headers[new.glyph] = header.words
             store.waiting.removeLast()
         }
         store.words.removeAll(keepingCapacity: true)
         let headers = store.headers
-        let places = try frames.next(batch.records.span.bytes, with: &device), size = 32
         if sent < headers.count || table == nil {
-            if table.map({ $0.byteCount < headers.count &* size }) ?? true {
-                let bigger = try device.makeBuffer(byteCount: max(256, headers.count &* 2) &* size)
-                if let table { frames.retire(table) }
+            if table.map({ $0.count < headers.count }) ?? true {
+                let bigger = try device.makeArray(of: OutlineHeader.Words.self, count: max(256, headers.count &* 2))
+                if let table { device.release(table) }
                 table = bigger; sent = 0
             }
             // No frame reads what is only added now.
-            if let table, sent < headers.count { try device.write(headers.span.extracting(sent...).bytes, to: table, at: sent &* size) }
+            if let table, sent < headers.count { try device.write(headers.span.extracting(sent...), to: table[sent...]) }
             sent = headers.count
         }
-        var arguments = GPUArguments()
-        arguments.append(places.address)
-        arguments.append(table?.address ?? GPUAddress(rawValue: 0))
-        arguments.append(SIMD4(camera.xx, camera.yx, camera.xy, camera.yy))
-        arguments.append(SIMD2(camera.dx, camera.dy))
-        arguments.append(SIMD2(Float(width), Float(height)))
-        var buffers = arena.buffers
-        buffers.append(places)
-        if let table { buffers.append(table) }
-        return GPUDraw(pipeline, instanceCount: batch.count, arguments: arguments, buffers: buffers)
+        return GPUDraw(pipeline, instanceCount: batch.count, GPUArguments(
+            try device.temporary(batch.records.span), table?.pointer ?? .null,
+            SIMD4(camera.xx, camera.yx, camera.xy, camera.yy), SIMD2(camera.dx, camera.dy), SIMD2(Float(width), Float(height))))
     }
 }
 

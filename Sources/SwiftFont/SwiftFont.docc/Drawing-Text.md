@@ -46,12 +46,12 @@ Fonts in colour work in all of them, whether they are made of layers, gradients,
 import FontGPU
 import GPUMetal
 
-var gpu = try MetalDevice()
-var renderer = try TextRenderer(&gpu)
+let gpu = try MetalDevice()
+var renderer = try TextRenderer(gpu)
 
 renderer.begin()
 renderer.add(layout, color: { _ in [0, 0, 0, 1] })
-let draws = try renderer.commands(width: 300, height: 100, with: &gpu)
+let draws = try renderer.commands(width: 300, height: 100)
 ```
 
 Of a long text, draw only the lines that can be seen. Finding them takes no time, however long the text is:

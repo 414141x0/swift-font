@@ -11,7 +11,7 @@ import GPU
 ///
 ///     renderer.begin()
 ///     renderer.add(layout, at: origin, color: { _ in .black })
-///     for draw in try renderer.commands(width: w, height: h, with: &gpu) { try gpu.encode(draw, into: encoder) }
+///     try gpu.submit([GPUPass(target: texture, clearColor: .zero, draws: renderer.commands(width: w, height: h))])
 ///
 /// Everything it does can be done one by one with its parts: `GlyphCache`, `SpriteRenderer` and `OutlineRenderer`.
 public struct TextRenderer<Device: GPUDevice>: ~Copyable {
@@ -23,10 +23,10 @@ public struct TextRenderer<Device: GPUDevice>: ~Copyable {
     /// Glyphs with more pixels per em than this are drawn from their outlines. 0 while zooming saves making sprites for each size on the way.
     public var outlinesAbove: Float = 48
 
-    public init(_ device: inout Device, options: GlyphCacheOptions = GlyphCacheOptions(), target: GPUPixelFormat = .bgra8, framesInFlight: Int = 3) throws(GPUError) {
+    public init(_ device: Device, options: GlyphCacheOptions = GlyphCacheOptions(), target: GPUPixelFormat = .bgra8) throws(GPUError) {
         // All or nothing: a struct like this can't be left half made.
-        let sprites = try SpriteRenderer(&device, pageSize: options.pageSize, target: target, framesInFlight: framesInFlight)
-        let outlines = try OutlineRenderer(&device, target: target, framesInFlight: framesInFlight)
+        let sprites = try SpriteRenderer(device, pageSize: options.pageSize, target: target)
+        let outlines = try OutlineRenderer(device, target: target)
         cache = GlyphCache(options)
         self.sprites = sprites
         self.outlines = outlines
@@ -46,11 +46,11 @@ public struct TextRenderer<Device: GPUDevice>: ~Copyable {
     }
 
     /// The draw calls of the frame, for something `width` by `height` pixels big.
-    public mutating func commands(width: Int, height: Int, with device: inout Device) throws(GPUError) -> [GPUDraw] {
-        try sprites.update(from: &cache, with: &device)
+    public mutating func commands(width: Int, height: Int) throws(GPUError) -> [GPUDraw] {
+        try sprites.update(from: &cache)
         var draws: [GPUDraw] = []
-        if spriteBatch.count > 0 { draws.append(try sprites.command(for: spriteBatch, width: width, height: height, with: &device)) }
-        if outlineBatch.count > 0 { draws.append(try outlines.command(for: outlineBatch, width: width, height: height, with: &device)) }
+        if spriteBatch.count > 0 { draws.append(try sprites.command(for: spriteBatch, width: width, height: height)) }
+        if outlineBatch.count > 0 { draws.append(try outlines.command(for: outlineBatch, width: width, height: height)) }
         return draws
     }
 }

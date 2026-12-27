@@ -400,7 +400,7 @@ struct BitmapGlyphTests {
     /// The same text drawn from the same atlases by the processor and by the GPU.
     @Test("Sprites on the GPU", arguments: [Float.infinity, 0])
     func spritesOnGPU(_ distancesAbove: Float) throws {
-        guard var gpu = try? MetalDevice() else { return }
+        guard let gpu = try? MetalDevice() else { return }
         let f = try font(roboto)
         var text = StyledText("Sprites on the GPU, 0123456789 ", TextStyle(f, size: 19, tag: 1))
         text.append("and more", TextStyle(f, size: 31, tag: 2))
@@ -410,7 +410,7 @@ struct BitmapGlyphTests {
         var options = GlyphCacheOptions()
         options.distancesAbove = distancesAbove
         options.pageSize = 512
-        var cache = GlyphCache(options), renderer = try SpriteRenderer(&gpu, pageSize: 512, target: .rgba8), batch = SpriteBatch()
+        var cache = GlyphCache(options), renderer = try SpriteRenderer(gpu, pageSize: 512, target: .rgba8), batch = SpriteBatch()
         let width = 320, height = 120, origin = LayoutPoint(x: 10, y: 10)
         let target = try gpu.makeTexture(width: width, height: height, format: .rgba8)
         // The second time everything is there already.
@@ -420,8 +420,8 @@ struct BitmapGlyphTests {
             let found = cache.sprite(flag, in: Rect2D(minX: 280, minY: 80, maxX: 310, maxY: 110), color: [0, 0, 0, 0.8]), icon = try #require(found)
             batch.append(icon)
             #expect(isComplete && batch.count > 20 && icon.kind == .color)
-            try renderer.update(from: &cache, with: &gpu)
-            let draw = try renderer.command(for: batch, width: width, height: height, with: &gpu)
+            try renderer.update(from: &cache)
+            let draw = try renderer.command(for: batch, width: width, height: height)
             let drawn = try gpu.render([draw], to: target, clearColor: [1, 1, 1, 1])
             var page = Bitmap(width: width, height: height, filledWith: [1, 1, 1, 1])
             page.draw(layout, at: origin, color: color, with: &cache)

@@ -1,7 +1,5 @@
 // CFontABI/include/swiftfont.h
-// Strictly bounds-safe & lifetime-annotated C/C++ ABI for SwiftFont.
-// Annotated with Clang -fbounds-safety (__counted_by) and lifetimebound attributes
-// so Swift C/C++ interop and C/C++ callers get compile-time safety guarantees.
+// SwiftFont for C and languages that can call it.
 
 #ifndef SWIFTFONT_H
 #define SWIFTFONT_H
@@ -10,24 +8,20 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#if defined(__has_attribute) && __has_attribute(counted_by)
-  #define SF_COUNTED_BY(N) __attribute__((counted_by(N)))
+// How many elements a pointer points to, for compilers that check it.
+#if defined(__APPLE__)
+  #include <ptrcheck.h>
+  #define SF_COUNTED_BY(N) __counted_by(N)
 #else
   #define SF_COUNTED_BY(N)
-#endif
-
-#if defined(__has_attribute) && __has_attribute(lifetimebound)
-  #define SF_LIFETIMEBOUND __attribute__((lifetimebound))
-#else
-  #define SF_LIFETIMEBOUND
 #endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/// Opaque handle to a parsed SwiftFont `FontFace`.
-typedef struct SFFontFace* SFFontFaceRef;
+/// The number of a font. 0 is none, and numbers aren't used again, so one that was destroyed does no harm.
+typedef uint64_t SFFontFaceRef;
 
 /// Positioned glyph output matching `FontShaper.GlyphInfo` + `GlyphPosition`.
 typedef struct SFShapedGlyph {
@@ -48,7 +42,7 @@ typedef struct SFFontMetrics {
     int16_t  line_gap;
 } SFFontMetrics;
 
-/// Creates a font face from raw SFNT/TTC/WOFF1/WOFF2 bytes. Returns NULL on error.
+/// Creates a font from the bytes of a file (TrueType, OpenType, a collection, WOFF or WOFF2), which are copied. Returns 0 if they aren't one.
 SFFontFaceRef sf_face_create(const uint8_t* SF_COUNTED_BY(byte_len) bytes, size_t byte_len, uint32_t face_index);
 
 /// Destroys a font face previously created with `sf_face_create`.

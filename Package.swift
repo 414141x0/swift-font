@@ -36,8 +36,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
-        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.0"),
-        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.3.0"),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.3.0"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
     ],
     targets: [
         // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
@@ -128,26 +128,11 @@ let package = Package(
             dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontPhrases", "FontLayout", "FontHinting", "FontGraphics", "FontDrawing", "FontText", "FontRules", "FontSystem", "FontSubsetter", "FontBuilding", .product(name: "ByteCodecs", package: "swift-cg"), .product(name: "ImageCodecs", package: "swift-cg")],
             swiftSettings: safeSettings
         ),
-        .target(
-            name: "CFontABI",
-            publicHeadersPath: "include",
-            cSettings: [
-                .unsafeFlags(["-fbounds-safety"], .when(platforms: [.macOS])),
-            ]
-        ),
+        .target(name: "CFontABI"),
         .target(
             name: "FontCABI",
-            dependencies: [
-                "CFontABI",
-                "FontCore",
-                "FontUnicode",
-                "FontParser",
-                "FontShaper",
-                "FontGraphics",
-                "FontGPU",
-                "FontSubsetter",
-            ],
-            swiftSettings: safeSettings
+            dependencies: ["CFontABI", "FontCore", "FontUnicode", "FontParser", "FontShaper"],
+            swiftSettings: safeSettings + [.enableExperimentalFeature("SafeInteropWrappers")]
         ),
 
         // MARK: - Benchmark, Corpus Conformance & Live Metal-vs-CPU Pixel-Diff CLI
@@ -184,6 +169,7 @@ let package = Package(
         ),
 
         // MARK: - Tests
+        .target(name: "CCaller", dependencies: ["CFontABI"], path: "Tests/CCaller"),
         .testTarget(
             name: "SwiftFontTests",
             dependencies: [
@@ -209,6 +195,7 @@ let package = Package(
                 "FontBuilding",
                 .product(name: "GPUMetal", package: "swift-gpu"),
                 "FontCABI",
+                "CCaller",
                 "SwiftFont",
             ],
             swiftSettings: safeSettings

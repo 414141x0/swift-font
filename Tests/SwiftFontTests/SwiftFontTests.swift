@@ -14,6 +14,7 @@ import FontGPU
 import FontSubsetter
 import GPUMetal
 import FontCABI
+import CCaller
 
 /// What shaping produced, copied out of the buffer so that expectations can use it.
 private struct Shaped {
@@ -230,6 +231,7 @@ struct FullStackTests {
         let text = Array("SwiftFont".utf8)
         let shaped = FontCABIBridge.shapeUTF8(face: ShapingFace(face), bytes: text.span)
         #expect(shaped.count == 9)
+        #expect(call_from_c(face.data.span) == 0)
     }
 
     @Test("WOFF1 zlib decompression round-trip and complex Arabic/Devanagari shaping")

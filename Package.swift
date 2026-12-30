@@ -36,7 +36,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
-        .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.5.0")),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.6.0")),
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
     ],
     targets: [

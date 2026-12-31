@@ -132,6 +132,33 @@ struct FastPathTests {
         }
     }
 
+    /// A font works out widths one by one until it has been asked for many, then all at once.
+    @Test func `widths at any weight`() throws {
+        var kinds: Set<Bool> = []
+        for name in [".SF NS", "Skia", "PingFang SC", ".New York"] {
+            guard let font = SystemFonts.shared.font(name) else { continue }
+            let face = font.shaping.face, count = face.glyphCount
+            guard let axis = face.font.axes.first(where: { $0.tag == .wght }) else { continue }
+            func made(_ weight: Float) -> TextFont { TextFont(face, axes: [(axis.tag, axis.minimum + (axis.maximum - axis.minimum) * weight)]) }
+            kinds.insert(face.font.hasTable(.hvar))
+            for weight in [Float(0), 0.37, 1] {
+                let many = made(weight)
+                for _ in 0...count / 64 { _ = many.shaping.horizontalAdvance(of: 1) }
+                var few = made(weight), different = 0, wrong = 0
+                let own = made(0.8).shaping
+                for g in stride(from: 0, to: count + 3, by: 7) {
+                    if g / 7 % 10 == 0 { few = made(weight) }
+                    let v = many.shaping.horizontalAdvance(of: UInt32(g))
+                    if few.shaping.horizontalAdvance(of: UInt32(g)) != v { wrong += 1 }
+                    if own.horizontalAdvance(of: UInt32(g)) != v { different += 1 }
+                }
+                #expect(wrong == 0, "\(name) at \(weight)")
+                #expect(name.hasPrefix("PingFang") || different > 0, "\(name) at \(weight)")
+            }
+        }
+        #expect(kinds == [true, false])
+    }
+
     /// Words between spaces of another font are remembered as well, even of fonts in which words could change each other.
     @Test(arguments: ["Helvetica", ".SF NS", "Georgia", "Times New Roman"]) func `remembered words of other fonts`(_ family: String) throws {
         let fonts = try #require(SystemFonts.shared.cascade([family]))

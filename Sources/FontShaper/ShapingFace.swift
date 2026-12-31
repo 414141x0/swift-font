@@ -84,6 +84,16 @@ public final class ShapingFace: Sendable {
     let trak: Int
     /// Whether the font spaces its characters differently at each size.
     package let appliesTracking: Bool
+    /// What layout asks of a face, whatever its size and weight. Whoever asks first works it out.
+    package let layoutFacts = OnceCell<LayoutFacts>()
+    package struct LayoutFacts: BitwiseCopyable, Sendable {
+        package let coversASCII: Bool, hasColor: Bool, hasOpticalSize: Bool
+        /// Whether its lines are further apart than it asks for, or as high as those of the system's own font.
+        package let needsRoom: Bool, isForInterface: Bool
+        package init(coversASCII: Bool, hasColor: Bool, hasOpticalSize: Bool, needsRoom: Bool, isForInterface: Bool) {
+            self.coversASCII = coversASCII; self.hasColor = hasColor; self.hasOpticalSize = hasOpticalSize; self.needsRoom = needsRoom; self.isForInterface = isForInterface
+        }
+    }
     /// Outlines of the default instance.
     let outlines: GlyphOutlines
     let strikes: BitmapStrikes?

@@ -32,20 +32,27 @@ public final class TextFont: Sendable {
         let position = axes.isEmpty ? [] : face.font.normalizedCoordinates(for: axes)
         variation = axes.map { FontAxisSetting(tag: $0.0, value: $0.1) }
         shaping = ShapingFont(face, pointSize: pointSize, coordinates: position, style: style)
-        let font = face.font, name = font.name(6) ?? ""
-        var metrics = FontMetrics(font, coordinates: shaping.coordinates)
-        // Apple's systems set these next to San Francisco, and lines with them are as high as those without.
-        if name.utf8.first == 0x2E, [".PingFangUIText", ".CJKSymbolsFallback", ".HiraKakuInterface", ".HiraginoSansGBInterface"].contains(where: { name.hasPrefix($0) }) {
+        let facts = face.layoutFacts.getOrInitialize { Self.facts(face) }
+        var metrics = FontMetrics(face.font, coordinates: shaping.coordinates)
+        if facts.isForInterface {
             metrics.ascender = metrics.unitsPerEm * 0.96679688; metrics.descender = metrics.unitsPerEm * -0.2109375; metrics.lineGap = 0
         }
         self.metrics = metrics
-        needsRoom = Self.needsRoom(name)
-        adaptsToSize = face.appliesTracking || font.axes.contains { $0.tag == .opsz }
-        hasColor = font.hasTable(.colr) || font.hasTable(.sbix) || font.hasTable(.cbdt) || font.hasTable(.svg)
+        needsRoom = facts.needsRoom
+        adaptsToSize = face.appliesTracking || facts.hasOpticalSize
+        hasColor = facts.hasColor
+        coversASCII = facts.coversASCII
+        letters = LetterSize(metrics, shaping)
+    }
+
+    private static func facts(_ face: ShapingFace) -> ShapingFace.LayoutFacts {
+        let font = face.font, name = font.name(6) ?? ""
         var coversASCII = true
         for c in UInt32(0x20)..<0x7F where face.glyph(for: c) == 0 { coversASCII = false }
-        self.coversASCII = coversASCII
-        letters = LetterSize(metrics, shaping)
+        // Apple's systems set these next to San Francisco, and lines with them are as high as those without.
+        let isForInterface = name.utf8.first == 0x2E && [".PingFangUIText", ".CJKSymbolsFallback", ".HiraKakuInterface", ".HiraginoSansGBInterface"].contains { name.hasPrefix($0) }
+        return ShapingFace.LayoutFacts(coversASCII: coversASCII, hasColor: font.hasTable(.colr) || font.hasTable(.sbix) || font.hasTable(.cbdt) || font.hasTable(.svg),
+                                       hasOpticalSize: font.axes.contains { $0.tag == .opsz }, needsRoom: needsRoom(name), isForInterface: isForInterface)
     }
 
     private static func needsRoom(_ name: String) -> Bool {

@@ -7,6 +7,14 @@ swiftc=${1:-swiftc}
 out=$(mktemp -d)
 trap "rm -rf '$out'" EXIT
 export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
+# The C part, with checks of bounds, memory that is cleared, and signed pointers.
+for cpu in arm64 arm64e; do
+    print '#include "memory.h"' | xcrun clang -x c -target $cpu-apple-macos27.0 -std=c17 -O2 -fbounds-safety -ftrivial-auto-var-init=zero -fstack-protector-strong \
+        -Wall -Wextra -Werror -Wno-unused-function -I $root/Sources/CFontABI/include -c - -o $out/header.out
+    print '#include "swiftfont.h"' | xcrun clang -x c -target $cpu-apple-macos27.0 -std=c17 -O2 -fbounds-safety -ftrivial-auto-var-init=zero -fstack-protector-strong \
+        -Wall -Wextra -Werror -Wno-unused-function -I $root/Sources/CFontABI/include -c - -o $out/header.out
+done
+print "CFontABI: ok"
 flags=(-O -wmo -package-name SwiftFont -parse-as-library -swift-version 6 -enable-experimental-feature Embedded
        -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out -I $root/.build/checkouts/swift-parallel/Sources/CParallel -I $root/.build/checkouts/swift-sync/Sources/CSync/include)
 # The packages this one stands on, where SwiftPM or a local copy has them.

@@ -14,11 +14,12 @@
 #else
 #define __sized_by(n)
 #define __noescape
+#define __unsafe_forge_bidi_indexable(type, address, size) ((type)(address))
 #endif
 
 /// Copies as many bytes from the caller as there is room for.
-static inline void sf_take(uintptr_t from, void *__sized_by(n) to __noescape, long n) { if (from && n > 0) memcpy(to, (const void *)from, (size_t)n); }
+static inline void sf_take(uintptr_t from, void *__sized_by(n) to __noescape, long n) { if (from && n > 0) memcpy(to, __unsafe_forge_bidi_indexable(const void *, from, n), (size_t)n); }
 /// Copies all bytes to the caller.
-static inline void sf_give(uintptr_t to, const void *__sized_by(n) from __noescape, long n) { if (to && n > 0) memcpy((void *)to, from, (size_t)n); }
+static inline void sf_give(uintptr_t to, const void *__sized_by(n) from __noescape, long n) { if (to && n > 0) memcpy(__unsafe_forge_bidi_indexable(void *, to, n), from, (size_t)n); }
 
 #endif

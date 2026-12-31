@@ -159,7 +159,7 @@ extension TextShaper {
             buffer.shape(with: font.shaping, features: style.features)
             if buffer.count == 1 { space = buffer.positions[0].xAdvance }
         }
-        if known.count == 8 { known.removeFirst() }
+        if known.count == 16 { known.removeFirst() }
         known.append(WordShapes(font: item.font, script: item.script, isBackward: item.level & 1 == 1, findsKashidas: findsKashidas,
                                 language: style.language, features: style.features, isGiven: isGiven, readsContext: reads, spaceAdvance: space))
         return known.count &- 1
@@ -170,8 +170,12 @@ extension TextShaper {
         guard item.gravity == .south, p.styles[item.style].glyph == nil, p.styles[item.style].letterSpacing == 0, remembersWords, p.shown.isEmpty else { return nil }
         let kashidas = p.style.stretchesArabic && item.script == .arabic, wordSpacing = p.styles[item.style].wordSpacing
         let k = wordShapes(for: item, p, findsKashidas: kashidas)
-        guard known[k].isGiven else { return nil }
         let first = p.glyphs.count, range = item.scalars
+        if !known[k].isGiven {
+            // A word that is all there is of its font has no neighbours. Such are most in a text whose own font lacks their script, since spaces are in that.
+            for i in range.lowerBound &+ 1..<range.upperBound where scalars[i] == 0x20 { return nil }
+            for f in known[k].features where !f.isGlobal { return nil }
+        }
         Self.split(scalars, range, &segments)
 
         known[k].makeRoom(wordMemory)

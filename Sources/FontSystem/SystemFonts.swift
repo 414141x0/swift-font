@@ -6,6 +6,7 @@ import FontCore
 import FontLayout
 import FontParser
 import FontShaper
+import FontText
 import FontUnicode
 import Synchronization
 
@@ -189,7 +190,7 @@ public final class SystemFonts: Sendable {
     }
     // MARK: - Cache
 
-    private static let cacheHead: [UInt8] = Array("SwiftFont fonts 3\n".utf8)
+    private static let cacheHead: [UInt8] = Array("SwiftFont fonts 4\n".utf8)
 
     private func writeCache() {
         guard let cacheFile else { return }
@@ -268,7 +269,7 @@ public final class SystemFonts: Sendable {
         var query = query
         query.isSerif = first.hasSerifs
         // The system keeps names that start with a dot for itself.
-        if query.interfaceSize == nil, first.shaping.face.font.name(6)?.utf8.first == 0x2E { query.interfaceSize = 16 }
+        if first.shaping.face.font.name(6)?.utf8.first == 0x2E { query.isInterface = true }
         return FontCascade(fonts) { [self, query] in fallback(for: $0, query) }
     }
 
@@ -280,7 +281,11 @@ public final class SystemFonts: Sendable {
             if isPrivate, !isUserInstalled(i) { return CharacterCoverage() }
             return isAllowed?(i) ?? true ? coverage(i) : CharacterCoverage()
         }
-        return match.flatMap(load)
+        guard let match, let font = load(match) else { return nil }
+        guard request.size > 0, font.adaptsToSize else { return font }
+        // Next to letters of the interface, Core Text leaves the shapes of fonts in collections as they are at large sizes: those for India, and kana in Chinese.
+        let face = font.shaping.face, isFixed = query.isInterface && state.withLock { $0.sources[match.index].path.hasSuffix(".ttc") }
+        return .shared(face, axes: isFixed ? match.axes.map { ($0.tag, $0.value) } : Font.axes(face, match.axes, request.size), style: match.style, pointSize: request.size)
     }
 
     public func load(_ match: FontMatch) -> TextFont? {
@@ -295,7 +300,9 @@ public final class SystemFonts: Sendable {
         guard source.directory >= 0 else { return nil }
         var face = state.withLock { $0.faces[match.index] }
         if face == nil {
-            face = FontFace(path: source.path, index: source.face).map { ShapingFace($0) }
+            // Core Text leaves out what PingFang wants between its characters, unless it is for the interface: each is as wide as it is high.
+            let isPingFang = source.path.hasSuffix("/PingFangUI.ttc") && !library.fonts[match.index].postScriptName.hasPrefix(".")
+            face = FontFace(path: source.path, index: source.face).map { isPingFang ? ShapingFace(untracked: $0) : ShapingFace($0) }
         }
         guard let face else { return nil }
         let made = TextFont(face, axes: match.axes.map { ($0.tag, $0.value) }, style: match.style)
@@ -329,7 +336,7 @@ public final class SystemFonts: Sendable {
         let isWide = request.script == .common && request.scalars.allSatisfy { 0x3000...0x303F ~= $0 || 0xFF00...0xFFEF ~= $0 }
         let language = request.language, script = isWide ? .han : request.script
         var all = query.isSerif ? serifs(script, language) : []
-        if let size = query.interfaceSize { all += interface(script, language, isLarge: size >= 20) }
+        if query.isInterface { all += interface(script, language, isLarge: request.size >= 20) }
         return all + sansSerifs(script, language)
     }
     private static func isTraditional(_ language: LanguageTag) -> Bool { language.matches("zh-Hant") || language.matches("zh-TW") || language.matches("zh-HK") || language.matches("zh-MO") }
@@ -398,7 +405,7 @@ public final class SystemFonts: Sendable {
             return chinese
         case .arabic:
             return language.matches("ur") ? ["Noto Nastaliq Urdu", "Geeza Pro"] : ["Geeza Pro", "Noto Sans Arabic"]
-        case .hebrew: return ["Arial Hebrew", "Noto Sans Hebrew"]
+        case .hebrew: return ["Lucida Grande", "Arial Hebrew", "Noto Sans Hebrew"]
         case .thai: return ["Thonburi", "Noto Sans Thai"]
         case .devanagari: return ["Kohinoor Devanagari", "Noto Sans Devanagari"]
         case .bengali: return ["Kohinoor Bangla", "Noto Sans Bengali"]

@@ -256,7 +256,7 @@ public final class ShapePlan: Sendable {
         appliesGPOS = gpos
         appliesKerx = kerx
         appliesKern = kern
-        appliesTrak = face.trak != 0 && face.hasStat
+        appliesTrak = face.appliesTracking
         zeroesMarks = native.zeroMarks != .never && (!kerx || gpos) && (!kern || !old.hasStateMachine)
         hasMarkPositioning = gpos && (pos.find(b, .mark) >= 0 || sub.find(b, .mark) >= 0)
         let adjusts = !gpos && !kerx && (!kern || !old.hasCrossStream)

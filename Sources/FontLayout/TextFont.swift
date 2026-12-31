@@ -40,7 +40,7 @@ public final class TextFont: Sendable {
         }
         self.metrics = metrics
         needsRoom = Self.needsRoom(name)
-        adaptsToSize = font.hasTable(.trak) || font.axes.contains { $0.tag == .opsz }
+        adaptsToSize = face.appliesTracking || font.axes.contains { $0.tag == .opsz }
         hasColor = font.hasTable(.colr) || font.hasTable(.sbix) || font.hasTable(.cbdt) || font.hasTable(.svg)
         var coversASCII = true
         for c in UInt32(0x20)..<0x7F where face.glyph(for: c) == 0 { coversASCII = false }
@@ -123,10 +123,12 @@ public struct FallbackRequest: Sendable {
     public let script: Script
     public let language: LanguageTag
     public let prefersColor: Bool
-    public init(scalars: [UInt32], script: Script, language: LanguageTag = .none, prefersColor: Bool = false) {
-        self.scalars = scalars; self.script = script; self.language = language; self.prefersColor = prefersColor
+    /// The size of the text. 0 if nobody knows.
+    public let size: Float
+    public init(scalars: [UInt32], script: Script, language: LanguageTag = .none, prefersColor: Bool = false, size: Float = 0) {
+        self.scalars = scalars; self.script = script; self.language = language; self.prefersColor = prefersColor; self.size = size
     }
-    package func with(_ language: LanguageTag) -> FallbackRequest { FallbackRequest(scalars: scalars, script: script, language: language, prefersColor: prefersColor) }
+    package func with(_ language: LanguageTag) -> FallbackRequest { FallbackRequest(scalars: scalars, script: script, language: language, prefersColor: prefersColor, size: size) }
 }
 
 /// Which font draws what, by the numbers a shaper gives to fonts and styles. Texts ask for the same characters again and again, and looking through a system's
@@ -242,7 +244,7 @@ public struct FontCascade: Sendable {
 
     /// Picks the font for the user-perceived character at `range`. Nothing if it is to be the one that drew what is before.
     package func font(
-        for scalars: Span<UInt32>, _ range: Range<Int>, script: Script, language: LanguageTag
+        for scalars: Span<UInt32>, _ range: Range<Int>, script: Script, language: LanguageTag, size: Float = 0
     ) -> TextFont? {
         let c = scalars[range.lowerBound]
         // The usual case, decided without looking anything up twice.
@@ -267,7 +269,7 @@ public struct FontCascade: Sendable {
         if second == nil || color, let fallback {
             var text: [UInt32] = []
             for i in range { text.append(scalars[i]) }
-            if let f = fallback(FallbackRequest(scalars: text, script: script, language: language, prefersColor: color)) { return f }
+            if let f = fallback(FallbackRequest(scalars: text, script: script, language: language, prefersColor: color, size: size)) { return f }
         }
         if let second { return second }
         // Nobody has all of it. A font with the base letter shows the most.

@@ -25,6 +25,8 @@ public struct FontDescription: Sendable {
     public var weights: ClosedRange<Float> = 400...400
     /// In percent of the normal width.
     public var widths: ClosedRange<Float> = 100...100
+    /// How heavy and wide a variable font is as long as nothing is said about its axes. The same as `weights` and `widths` for others.
+    public private(set) var ownWeight: Float = 400, ownWidth: Float = 100
     /// Degrees of slant that an axis can produce.
     public var slants: ClosedRange<Float> = 0...0
     public var isItalic = false
@@ -76,10 +78,11 @@ public struct FontDescription: Sendable {
             named[i].width = varies.width ? width(onAxis: named[i].width) : widths.lowerBound
         }
         if !isHidden, postScriptName.utf8.first != 0x2E { instances = named }
+        ownWeight = weights.lowerBound; ownWidth = widths.lowerBound
         for a in face.axes where a.minimum <= a.maximum {
             switch a.tag {
-            case .wght: weights = weight(onAxis: a.minimum)...weight(onAxis: a.maximum)
-            case .wdth: widths = width(onAxis: a.minimum)...width(onAxis: a.maximum)
+            case .wght: weights = weight(onAxis: a.minimum)...weight(onAxis: a.maximum); ownWeight = weight(onAxis: a.defaultValue)
+            case .wdth: widths = width(onAxis: a.minimum)...width(onAxis: a.maximum); ownWidth = width(onAxis: a.defaultValue)
             case .slnt: slants = a.minimum...a.maximum
             default: break
             }
@@ -125,6 +128,7 @@ extension FontDescription {
         func put(_ v: UInt32) { for s in [24, 16, 8, 0] as [UInt32] { out.append(UInt8(truncatingIfNeeded: v &>> s)) } }
         func put(_ v: Float) { put(v.bitPattern) }
         for r in [weights, widths, slants] { put(r.lowerBound); put(r.upperBound) }
+        put(ownWeight); put(ownWidth)
         out.append((isItalic ? 1 : 0) | (isMonospaced ? 2 : 0) | (hasColor ? 4 : 0) | (isDrawable ? 8 : 0) | (hasUnitAxes ? 16 : 0))
         out.append(UInt8(scale.stops.count))
         for s in scale.stops { put(s.x); put(s.y) }
@@ -159,6 +163,7 @@ extension FontDescription {
             return lo...hi
         }
         weights = range(); widths = range(); slants = range()
+        ownWeight = number(); ownWidth = number()
         let flags = b.u8(p)
         p &+= 1
         isItalic = flags & 1 != 0; isMonospaced = flags & 2 != 0; hasColor = flags & 4 != 0; isDrawable = flags & 8 != 0; hasUnitAxes = flags & 16 != 0
@@ -177,6 +182,25 @@ extension FontDescription {
     }
 }
 
+/// Numbers for how heavy, wide and slanted a font is, from -1 to 1 with 0 for the ordinary, as Core Text counts them.
+public enum NormalizedTrait {
+    private static let weights: [(Float, Float)] = [(1, -1), (100, -0.8), (200, -0.6), (300, -0.4), (400, 0), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62), (1000, 1)]
+    private static func map(_ v: Float, _ from: (Int) -> Float, _ to: (Int) -> Float) -> Float {
+        let n = weights.count
+        if v <= from(0) { return to(0) }
+        for i in 1..<n where v <= from(i) { return to(i &- 1) + (v - from(i &- 1)) / (from(i) - from(i &- 1)) * (to(i) - to(i &- 1)) }
+        return to(n &- 1)
+    }
+    /// From a weight between 1 and 1000.
+    public static func weight(_ v: Float) -> Float { map(v, { weights[$0].0 }, { weights[$0].1 }) }
+    public static func weight(fromNormalized v: Float) -> Float { map(v, { weights[$0].1 }, { weights[$0].0 }) }
+    /// From a width in percent.
+    public static func width(_ v: Float) -> Float { min(max((v - 100) / 125, -1), 1) }
+    public static func width(fromNormalized v: Float) -> Float { 100 + v * 125 }
+    /// From an angle in degrees, clockwise.
+    public static func slant(_ v: Float) -> Float { min(max(v / 30, -1), 1) }
+}
+
 /// How the wanted font should look.
 public struct FontQuery: Equatable, Sendable {
     public var weight: Float
@@ -184,9 +208,9 @@ public struct FontQuery: Equatable, Sendable {
     public var isItalic: Bool
     /// Whether letters should have serifs, or whatever comes closest to them in other scripts. It only matters for fonts that help out.
     public var isSerif: Bool
-    /// The size of the text, if its font is one of the system's interface. Fonts that help out then don't make lines higher, and some of them are made for small
-    /// sizes and others for large ones.
-    public var interfaceSize: Float?
+    /// Whether the text is in the font of the system's interface. Fonts that help out then don't make lines higher, and some of them are made for small sizes and
+    /// others for large ones.
+    public var isInterface = false
     public init(weight: Float = 400, width: Float = 100, isItalic: Bool = false, isSerif: Bool = false) {
         self.weight = weight; self.width = width; self.isItalic = isItalic; self.isSerif = isSerif
     }
@@ -277,22 +301,30 @@ public struct FontLibrary: Sendable {
         return match(among: members, query)
     }
 
-    public func match(among members: [Int], _ query: FontQuery) -> FontMatch? {
+    public func match(among members: [Int], _ query: FontQuery) -> FontMatch? { match(among: members, query, helpsOut: false) }
+    private func match(among members: [Int], _ query: FontQuery, helpsOut: Bool) -> FontMatch? {
         var best: (index: Int, distance: SIMD3<Float>)?
         for i in members {
-            let d = Self.distance(fonts[i], query)
+            let d = Self.distance(fonts[i], query, helpsOut: helpsOut)
             guard let b = best else { best = (i, d); continue }
             if d.x != b.distance.x ? d.x < b.distance.x : d.y != b.distance.y ? d.y < b.distance.y : d.z < b.distance.z { best = (i, d) }
         }
         guard let index = best?.index else { return nil }
-        return Self.settings(for: fonts[index], index, query)
+        return Self.settings(for: fonts[index], index, query, helpsOut: helpsOut)
+    }
+    /// How heavy a font is as `match` found it.
+    package func weight(of m: FontMatch) -> Float {
+        let f = fonts[m.index]
+        return m.axes.first { $0.tag == .wght }.map { f.weight(onAxis: $0.value) } ?? f.ownWeight
     }
 
     /// How far a font is from what is wanted, in one number.
     func distance(_ m: FontMatch, _ q: FontQuery) -> Float { let d = Self.distance(fonts[m.index], q); return d.x + d.y * 100 + d.z }
 
     /// Smaller is better, the first component most of all.
-    private static func distance(_ f: FontDescription, _ q: FontQuery) -> SIMD3<Float> {
+    ///
+    /// Fonts that help out are to look like the text around them, so theirs is the nearest weight, whether lighter or heavier.
+    private static func distance(_ f: FontDescription, _ q: FontQuery, helpsOut: Bool = false) -> SIMD3<Float> {
         // Off in the wrong direction counts as further than anything in the right one.
         let far: Float = 10_000
         func distance(_ range: ClosedRange<Float>, _ wanted: Float, prefersLower: Bool) -> Float {
@@ -303,7 +335,8 @@ public struct FontLibrary: Sendable {
         let width = distance(f.widths, q.width, prefersLower: q.width <= 100)
         let slant: Float = f.isItalic == q.isItalic ? 0 : q.isItalic && f.slants.lowerBound < -1 ? 1 : 2
         var weight: Float
-        if q.weight >= 400, q.weight <= 500 {
+        if helpsOut { weight = abs(NormalizedTrait.weight(min(max(q.weight, f.weights.lowerBound), f.weights.upperBound)) - NormalizedTrait.weight(q.weight)) }
+        else if q.weight >= 400, q.weight <= 500 {
             // Up to 500 first, then lighter, then heavier.
             if f.weights.contains(q.weight) { weight = 0 }
             else if f.weights.lowerBound > q.weight, f.weights.lowerBound <= 500 { weight = f.weights.lowerBound - q.weight }
@@ -313,7 +346,7 @@ public struct FontLibrary: Sendable {
         return SIMD3(width, slant, weight)
     }
 
-    private static func settings(for f: FontDescription, _ index: Int, _ q: FontQuery) -> FontMatch {
+    private static func settings(for f: FontDescription, _ index: Int, _ q: FontQuery, helpsOut: Bool = false) -> FontMatch {
         var axes: [FontAxisSetting] = []
         let weight = min(max(q.weight, f.weights.lowerBound), f.weights.upperBound)
         if f.weights.lowerBound < f.weights.upperBound { axes.append(FontAxisSetting(tag: .wght, value: f.axisValue(weight: weight))) }
@@ -323,7 +356,8 @@ public struct FontLibrary: Sendable {
         var style = SyntheticStyle()
         if q.isItalic, !f.isItalic {
             if f.slants.lowerBound < -1 { axes.append(FontAxisSetting(tag: .slnt, value: max(-12, f.slants.lowerBound))) }
-            else if !f.hasColor { style.slant = 0.2 }
+            // Many scripts know nothing like it, so nobody slants fonts that help out.
+            else if !f.hasColor, !helpsOut { style.slant = 0.2 }
         }
         // Make up a bold only when what there is clearly isn't.
         if q.weight >= 600, weight < 550, !f.hasColor { style.boldX = 0.02; style.boldY = 0.02 }
@@ -341,17 +375,17 @@ public struct FontLibrary: Sendable {
         }
         for name in preferred {
             let members = (families[FamilyName(name)] ?? named(name).map { [$0.index] } ?? []).filter(suits)
-            if let m = match(among: members, query) { return m }
+            if let m = match(among: members, query, helpsOut: true) { return m }
         }
         var best: (match: FontMatch, distance: SIMD3<Float>)?
         for i in fonts.indices where !fonts[i].isHidden && suits(i) {
-            let d = Self.distance(fonts[i], query)
+            let d = Self.distance(fonts[i], query, helpsOut: true)
             if let b = best, d.x + d.y * 100 + d.z >= b.distance.x + b.distance.y * 100 + b.distance.z { continue }
-            best = (Self.settings(for: fonts[i], i, query), d)
+            best = (Self.settings(for: fonts[i], i, query, helpsOut: true), d)
         }
         if best == nil, request.prefersColor {
             // Better in black and white than not at all.
-            let plain = FallbackRequest(scalars: request.scalars, script: request.script, language: request.language, prefersColor: false)
+            let plain = FallbackRequest(scalars: request.scalars, script: request.script, language: request.language, prefersColor: false, size: request.size)
             return fallback(for: plain, query, preferred: preferred, coverage: coverage)
         }
         return best?.match

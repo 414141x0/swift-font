@@ -55,6 +55,9 @@ private struct Trace: OutlineSink, Equatable {
             #expect(FontCoreText.CTFontCopyFullName(a) == CoreText.CTFontCopyFullName(b) as String, "\(n)")
             #expect(FontCoreText.CTFontCopyFamilyName(a) == CoreText.CTFontCopyFamilyName(b) as String, "\(n)")
             #expect(FontCoreText.CTFontCopyName(a, FontCoreText.kCTFontSubFamilyNameKey) == CoreText.CTFontCopyName(b, CoreText.kCTFontStyleNameKey) as String?, "\(n)")
+            let w = (CoreText.CTFontCopyTraits(b) as NSDictionary)[CoreText.kCTFontWeightTrait] as! Double
+            // Skia's axes are older than any rule for them.
+            #expect(n.hasPrefix("Skia") || abs((FontCoreText.CTFontCopyTraits(a)[FontCoreText.kCTFontWeightTrait] as! Double) - w) < 0.02, "\(n) \(w)")
             #expect(abs(FontCoreText.CTFontGetAscent(a) - CoreText.CTFontGetAscent(b)) < 0.01 && abs(FontCoreText.CTFontGetDescent(a) - CoreText.CTFontGetDescent(b)) < 0.01, "\(n)")
         }
         let ours = Set(FontCoreText.CTFontManagerCopyAvailablePostScriptNames()), missing = (CoreText.CTFontManagerCopyAvailablePostScriptNames() as! [String]).filter { !ours.contains($0) }.filter {
@@ -133,11 +136,45 @@ private struct Trace: OutlineSink, Equatable {
                     for language in languages {
                         let x = FontCoreText.CTFontCreateForStringWithLanguage(f, text, FontCoreText.CFRange(location: 0, length: 1), language)
                         let y = CoreText.CTFontCreateForStringWithLanguage(g, text as NSString, CoreFoundation.CFRange(location: 0, length: 1), language as NSString)
-                        // Families without the weight: Apple takes the bold where there is a regular, and PingFang for simplified letters in Japanese.
-                        let isMissing = language == "ja" && text == "汉" && [-0.4, 0.23].contains(weight) || ["ur", "th"].contains(language) && weight == 0.23
-                        #expect(name(x) == name(y) || isMissing, "\(text) \(language) \(size) \(weight)")
+                        // Apple takes PingFang for simplified letters in Japanese where Hiragino hasn't the weight, and doesn't know that Thonburi has an axis for it.
+                        let isOther = language == "ja" && text == "汉" && [-0.4, 0.23].contains(weight) || language == "th" && weight == 0.23
+                        #expect(name(x) == name(y) || isOther, "\(text) \(language) \(size) \(weight): \(name(x)), not \(name(y))")
                         #expect(abs(FontCoreText.CTFontGetAscent(x) - CoreText.CTFontGetAscent(y)) < 0.02 && abs(FontCoreText.CTFontGetDescent(x) - CoreText.CTFontGetDescent(y)) < 0.02, "\(text) \(language) \(size) \(weight)")
                     }
+                }
+            }
+        }
+    }
+
+    /// Whoever asks for a bold font by its name gets bold characters from others as well.
+    @Test func `fonts that help out are as heavy`() {
+        for n in ["Helvetica-Bold", "Helvetica-Light", "Helvetica-Oblique", "HelveticaNeue-Medium", "HelveticaNeue-Thin", "AvenirNext-DemiBoldItalic", "Georgia-Bold", "TimesNewRomanPS-BoldItalicMT", "PingFangSC-Thin", "PingFangTC-Semibold", "PingFangHK-Medium"] {
+            let a = FontCoreText.CTFontCreateWithName(n, 16), b = theirs(n)
+            for text in ["中", "か", "한", "ש", "س", "न", "ส"] {
+                let x = FontCoreText.CTFontCreateForString(a, text, FontCoreText.CFRange(location: 0, length: 1)), y = CoreText.CTFontCreateForString(b, text as NSString, CoreFoundation.CFRange(location: 0, length: 1))
+                #expect(name(x) == name(y), "\(n) \(text): \(name(x)), not \(name(y))")
+                #expect(x.font.face.shaping.style.slant == 0)
+            }
+        }
+    }
+
+    /// Which font each part of a line is in, and how wide the line is, also for fonts that were made for another size.
+    @Test func `lines are as wide as they are`() {
+        let texts = ["系统设置 System 简体中文 123，骨直角「门」", "a 中文 中文 b", "夜來風雨聲，花落知多少。", "日本語のかな と 漢字 한국어 中文", "a سلام سلام b", "a नमस्ते नमस्ते b", "a สวัสดี สวัสดี b", "a שלום שלום b", "a 한국 한국 b"]
+        for n in [nil, "Helvetica", "PingFangSC-Regular", "PingFangTC-Semibold", "PingFangHK-Ultralight", "PingFang SC", "AvenirNext-Regular"] as [String?] {
+            for (start, size) in [(11, 11), (13, 13), (20, 20), (30, 30), (44, 44), (13, 30), (30, 13)] as [(Double, Double)] {
+                var a = n.map { FontCoreText.CTFontCreateWithName($0, start) } ?? FontCoreText.CTFontCreateUIFontForLanguage(.system, start, nil)!
+                var b = n.map { theirs($0, start) } ?? CoreText.CTFontCreateUIFontForLanguage(.system, start, nil)!
+                if start != size { a = FontCoreText.CTFontCreateCopyWithAttributes(a, size, nil, nil); b = CoreText.CTFontCreateCopyWithAttributes(b, size, nil, nil) }
+                for text in texts {
+                    let x = FontCoreText.CTLineCreateWithAttributedString(FontCoreText.CFAttributedString(string: text, attributes: [FontCoreText.kCTFontAttributeName: a]))
+                    let y = CoreText.CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(CoreText.kCTFontAttributeName as String): b]))
+                    var fonts: [String] = [], others: [String] = []
+                    for r in FontCoreText.CTLineGetGlyphRuns(x) { let f = name(FontCoreText.CTRunGetAttributes(r)[FontCoreText.kCTFontAttributeName] as! Ours); if fonts.last != f { fonts.append(f) } }
+                    for r in CoreText.CTLineGetGlyphRuns(y) as! [CoreText.CTRun] { let f = name((CoreText.CTRunGetAttributes(r) as NSDictionary)[CoreText.kCTFontAttributeName] as! Theirs); if others.last != f { others.append(f) } }
+                    #expect(fonts == others, "\(n ?? "system") \(start) \(size) \(text): \(fonts), not \(others)")
+                    let w = Double(x.line.bounds.width), v = unsafe CoreText.CTLineGetTypographicBounds(y, nil, nil, nil)
+                    #expect(abs(w - v) < v * 0.002, "\(n ?? "system") \(start) \(size) \(text): \(w), not \(v)")
                 }
             }
         }

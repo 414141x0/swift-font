@@ -28,24 +28,7 @@ public struct FontTraits: OptionSet, Hashable, Sendable {
     public init(_ design: Design) { rawValue = design.rawValue << 28 }
 }
 
-/// Numbers for how heavy, wide and slanted a font is, from -1 to 1 with 0 for the ordinary, as Core Text counts them.
-public enum NormalizedTrait {
-    private static let weights: [(Float, Float)] = [(1, -1), (100, -0.8), (200, -0.6), (300, -0.4), (400, 0), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62), (1000, 1)]
-    private static func map(_ v: Float, _ from: (Int) -> Float, _ to: (Int) -> Float) -> Float {
-        let n = weights.count
-        if v <= from(0) { return to(0) }
-        for i in 1..<n where v <= from(i) { return to(i &- 1) + (v - from(i &- 1)) / (from(i) - from(i &- 1)) * (to(i) - to(i &- 1)) }
-        return to(n &- 1)
-    }
-    /// From a weight between 1 and 1000.
-    public static func weight(_ v: Float) -> Float { map(v, { weights[$0].0 }, { weights[$0].1 }) }
-    public static func weight(fromNormalized v: Float) -> Float { map(v, { weights[$0].1 }, { weights[$0].0 }) }
-    /// From a width in percent.
-    public static func width(_ v: Float) -> Float { min(max((v - 100) / 125, -1), 1) }
-    public static func width(fromNormalized v: Float) -> Float { 100 + v * 125 }
-    /// From an angle in degrees, clockwise.
-    public static func slant(_ v: Float) -> Float { min(max(v / 30, -1), 1) }
-}
+public typealias NormalizedTrait = FontLayout.NormalizedTrait
 
 /// Texts that a font has about itself. The numbers are those of the `name` table.
 public enum FontNameKey: UInt16, CaseIterable, Sendable {
@@ -127,7 +110,7 @@ public struct Font: Sendable, Equatable {
     }
 
     /// Adds the axis for the size of the text, which follows the font's size unless it is set.
-    static func axes(_ face: ShapingFace, _ variation: [FontAxisSetting], _ size: Float) -> [(Tag, Float)] {
+    package static func axes(_ face: ShapingFace, _ variation: [FontAxisSetting], _ size: Float) -> [(Tag, Float)] {
         var all = variation.map { ($0.tag, $0.value) }
         if !all.contains(where: { $0.0 == .opsz }), face.font.axes.contains(where: { $0.tag == .opsz }) { all.append((.opsz, size)) }
         return all
@@ -245,14 +228,14 @@ public struct Font: Sendable, Equatable {
     public var weight: Float {
         let d = FontDescription(file)
         for v in variation where v.tag == .wght { return d.weight(onAxis: v.value) }
-        let w = d.weights.lowerBound
+        let w = d.ownWeight
         return face.shaping.style.boldX > 0 ? max(w, 700) : w
     }
     /// In percent of the usual width.
     public var width: Float {
         let d = FontDescription(file)
         for v in variation where v.tag == .wdth { return d.width(onAxis: v.value) }
-        return d.widths.lowerBound
+        return d.ownWidth
     }
 
     public var axes: [FontAxis] {
@@ -313,7 +296,7 @@ public struct Font: Sendable, Equatable {
             i &+= 1
             if face.covers(c) { continue }
             for f in cascade.fonts.dropFirst() where f.covers(c) { return Font(f, size: size, matrix: matrix, descriptor: descriptor) }
-            let request = FallbackRequest(scalars: [c], script: scriptOf(c), language: language, prefersColor: ShapingProperties(c).hasEmojiPresentation)
+            let request = FallbackRequest(scalars: [c], script: scriptOf(c), language: language, prefersColor: ShapingProperties(c).hasEmojiPresentation, size: size)
             if let f = cascade.fallback?(request) { return Font(f, size: size, matrix: matrix, descriptor: FontDescriptor(), fallback: cascade.fallback) }
         }
         return self
@@ -361,7 +344,10 @@ public struct Font: Sendable, Equatable {
 
     /// How far each glyph moves the pen. Text needs shaping, which changes these: use `Line` for it.
     public func advances(of glyphs: [GlyphID], vertical: Bool = false) -> [Float] {
-        if !vertical { let k = scale * matrix.xx; return glyphs.map { Float(face.shaping.horizontalAdvance(of: $0.rawValue)) * k } }
+        if !vertical {
+            let k = scale * matrix.xx, extra = face.shaping.tracking
+            return glyphs.map { Float(face.shaping.horizontalAdvance(of: $0.rawValue) &+ extra) * k }
+        }
         let square = verticalExtent
         return glyphs.map {
             guard let square else { return -Float(face.shaping.verticalAdvance(of: $0.rawValue)) * scale }

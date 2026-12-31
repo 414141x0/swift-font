@@ -1231,12 +1231,30 @@ extension ShapeBuffer {
     // MARK: - Tracking
 
     mutating func track(_ font: borrowing ShapingFont, _ b: borrowing FontBytes) {
-        let trak = font.face.trak
-        let size = font.pointSize > 0 ? font.pointSize : 12
-        let offset = b.u16(trak &+ (direction.isHorizontal ? 6 : 8))
-        guard offset != 0 else { return }
+        let horizontal = direction.isHorizontal, add = font.tracking(isHorizontal: horizontal, b)
+        if add == 0 { return }
+        var start = 0
+        while start < len {
+            if horizontal { pos[start].xAdvance &+= add } else { pos[start].yAdvance &-= add }
+            start = graphemeEnd(start)
+        }
+    }
+}
+
+extension ShapingFont {
+    /// What the font adds to each character at this size, by its own wish.
+    package var tracking: Int32 {
+        if !face.appliesTracking { return 0 }
+        let data = face.font.data
+        return tracking(isHorizontal: true, FontBytes(data.span.bytes))
+    }
+    func tracking(isHorizontal: Bool, _ b: borrowing FontBytes) -> Int32 {
+        let trak = face.trak
+        let size = pointSize > 0 ? pointSize : 12
+        let offset = b.u16(trak &+ (isHorizontal ? 6 : 8))
+        guard offset != 0 else { return 0 }
         let data = trak &+ offset, tracks = b.u16(data), sizes = b.u16(data &+ 2), table = trak &+ b.u32(data &+ 4)
-        guard tracks > 0 else { return }
+        guard tracks > 0 else { return 0 }
         func fixed(_ at: Int) -> Float { Float(b.i32(at)) / 65536 }
         func level(_ i: Int) -> Float { fixed(data &+ 8 &+ i &* 8) }
         func value(_ i: Int) -> Float {
@@ -1261,13 +1279,7 @@ extension ShapeBuffer {
             let t0 = level(i), t1 = level(j), z = value(j)
             v = t0 == t1 ? (v + z) / 2 : v + (0 - t0) / (t1 - t0) * (z - v)
         }
-        let horizontal = direction.isHorizontal
-        let add = units(horizontal ? font.scaleX(v) : font.scaleY(v))
-        var start = 0
-        while start < len {
-            if horizontal { pos[start].xAdvance &+= add } else { pos[start].yAdvance &-= add }
-            start = graphemeEnd(start)
-        }
+        return units(isHorizontal ? scaleX(v) : scaleY(v))
     }
 }
 

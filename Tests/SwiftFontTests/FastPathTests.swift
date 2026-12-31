@@ -132,6 +132,25 @@ struct FastPathTests {
         }
     }
 
+    /// Words between spaces of another font are remembered as well, even of fonts in which words could change each other.
+    @Test(arguments: ["Helvetica", ".SF NS", "Georgia", "Times New Roman"]) func `remembered words of other fonts`(_ family: String) throws {
+        let fonts = try #require(SystemFonts.shared.cascade([family]))
+        let words = "السلام عليكم ورحمة الله وبركاته سلام، لا 한국어 문장은 있습니다 नमस्ते दुनिया क्षि र्को 中文，句子 「門」 かな שָׁלוֹם שלום สวัสดี ภาษาไทยที่ AV To. fi 123 ١٢٣ \u{301}a ـسـ - \u{200D}س".split(separator: " ").map(String.init)
+        var random = Random(state: 5), with = TextShaper(), without = TextShaper()
+        without.remembersWords = false
+        for n in 0..<400 {
+            var t = ""
+            for _ in 0..<Int.random(in: 1...30, using: &random) { t += words.randomElement(using: &random)!; t += [" ", " ", " ", "  ", "", "\u{A0}", "\n"].randomElement(using: &random)! }
+            var style = TextStyle(fonts, size: 17)
+            if n % 3 == 0 { style.wordSpacing = 3 }
+            if n % 5 == 0 { style.features = [FontFeature(.kern, 0)] }
+            if n % 7 == 0 { style.features = [FontFeature(.liga, 0, from: 3, to: 9)] }
+            let s = StyledText(t, style), width = Float.random(in: 40...500, using: &random)
+            let d = difference(TextLayout(s, width: width, shaper: &with), TextLayout(s, width: width, shaper: &without))
+            #expect(d == nil, "\(d ?? "") in \(t.debugDescription), width \(width)")
+        }
+    }
+
     @Test("Folded paragraphs")
     func folding() throws {
         let fonts = try cascade()

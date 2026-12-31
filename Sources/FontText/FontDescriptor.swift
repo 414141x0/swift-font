@@ -75,8 +75,8 @@ public struct FontDescriptor: Equatable, Sendable {
         name = instance?.postScriptName ?? (f.postScriptName.isEmpty ? f.fullName : f.postScriptName)
         family = f.family
         style = instance?.style
-        weight = instance?.weight ?? (f.weights.contains(400) ? 400 : f.weights.lowerBound)
-        width = instance?.width ?? (f.widths.contains(100) ? 100 : f.widths.lowerBound)
+        weight = instance?.weight ?? f.ownWeight
+        width = instance?.width ?? f.ownWidth
         variation = instance?.axes ?? []
         if f.isItalic { traits.insert(.italic) }
         if weight! >= 600 { traits.insert(.bold) }
@@ -233,8 +233,12 @@ extension Font {
             guard let m = descriptor.match(in: source) ?? descriptor.cascade.lazy.compactMap({ $0.match(in: source) }).first, let found = source.load(m) else { return nil }
             match = m; face = found
             d.index = match.index
-            d.name = source.library().postScriptName(of: match)
-            if d.name?.utf8.first == 0x2E { query.interfaceSize = size }
+            let library = source.library()
+            d.name = library.postScriptName(of: match)
+            // Whoever names a font says by that how others beside it have to look.
+            if match.style.boldX == 0 { query.weight = library.weight(of: match) }
+            query.isItalic = query.isItalic || library.fonts[match.index].isItalic
+            if d.name?.utf8.first == 0x2E { query.isInterface = true }
         }
         d.variation = match.axes
         query.isSerif = face.hasSerifs

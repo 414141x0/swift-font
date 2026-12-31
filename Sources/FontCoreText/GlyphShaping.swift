@@ -48,7 +48,7 @@ private func shape(_ f: Font, _ shaping: borrowing ShapingFont, _ glyphs: inout 
 
     var features = f.features
     if !options.contains(.withKerning) { features += [FontFeature(.kern, 0), FontFeature(.vkrn, 0)] }
-    let runs = ScriptItemizer.runs(in: characters.span), k = f.size / Float(f.unitsPerEm)
+    let runs = ScriptItemizer.runs(in: characters.span), k = f.size / Float(f.unitsPerEm), extra = shaping.tracking
     for r in runs.indices {
         let run = runs[isBackward ? runs.count - 1 - r : r]
         buffer.clear()
@@ -76,7 +76,7 @@ private func shape(_ f: Font, _ shaping: borrowing ShapingFont, _ glyphs: inout 
         }
         spreadKerning(&out, from: first, f)
         for i in first..<out.count where out[i].glyph.rawValue == UInt32(glyphs[out[i].index]) {
-            out[i].advance.width += advances[out[i].index].width - CGFloat(Float(shaping.horizontalAdvance(of: out[i].glyph.rawValue)) * k * f.matrix.xx)
+            out[i].advance.width += advances[out[i].index].width - CGFloat(Float(shaping.horizontalAdvance(of: out[i].glyph.rawValue) &+ extra) * k * f.matrix.xx)
         }
     }
 

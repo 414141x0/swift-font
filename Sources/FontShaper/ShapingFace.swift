@@ -82,7 +82,8 @@ public final class ShapingFace: Sendable {
     let kerx: Int
     let kern: Int
     let trak: Int
-    let hasStat: Bool
+    /// Whether the font spaces its characters differently at each size.
+    package let appliesTracking: Bool
     /// Outlines of the default instance.
     let outlines: GlyphOutlines
     let strikes: BitmapStrikes?
@@ -91,8 +92,10 @@ public final class ShapingFace: Sendable {
     let hasColorLayers: Bool
 
     public convenience init(_ font: FontFace) { self.init(font, patience: nil) }
+    /// The same without the room that the font's table `trak` puts between its characters.
+    package convenience init(untracked font: FontFace) { self.init(font, patience: nil, isTracked: false) }
     /// `steps` is how much searching there may be before there is an index.
-    package init(_ font: FontFace, patience steps: Int?) {
+    package init(_ font: FontFace, patience steps: Int?, isTracked: Bool = true) {
         self.font = font
         outlines = GlyphOutlines(font)
         strikes = BitmapStrikes(font)
@@ -147,7 +150,8 @@ public final class ShapingFace: Sendable {
         kerx = at(.kerx, 8)
         kern = at(.kern, 4)
         trak = at(.trak, 12)
-        hasStat = font.hasTable(.stat)
+        // Only new fonts mean it, as Core Text sees it.
+        appliesTracking = isTracked && trak != 0 && font.hasTable(.stat)
 
         // Making the index takes about as long as this many looks at a subtable.
         patience = Atomic(steps ?? 500 &+ glyphs / 16 &+ (whole(.gsub).count &+ whole(.gpos).count) / 16)

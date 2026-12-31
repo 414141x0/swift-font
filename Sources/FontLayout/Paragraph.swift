@@ -281,6 +281,8 @@ extension Paragraph {
 struct FontFacts: Sendable {
     let metrics: FontMetrics, coversASCII: Bool, letters: LetterSize
     private let hasSpace: Bool, hasFixedSpace: Bool
+    /// What becomes of a space that stands alone, as soon as there has been one. `nil` inside if that isn't one glyph in its place.
+    var loneSpace: (glyph: UInt32, advance: Int32)??
     init(_ font: TextFont) {
         metrics = font.metrics; coversASCII = font.coversASCII; letters = font.letters
         hasSpace = !font.hasColor && font.glyph(for: 0x20) != 0; hasFixedSpace = !font.hasColor && font.glyph(for: 0xA0) != 0
@@ -585,13 +587,9 @@ public struct TextShaper: ~Copyable {
             }
             var level = levels.isEmpty ? 0 : levels[i]
             if (style.gravity ?? base) == .south {
-                // As far as nothing changes and the first font has everything, there is only one item. Spaces stay with the text
-                // before them, though, and what could be an emoji or can't be seen needs a closer look.
+                // As far as nothing changes and the first font has everything, there is only one item. What could be an emoji or can't be seen needs a closer look, though.
                 let end = min(scriptEnd, styleEnd, n)
                 var e = i
-                let start = scalars[i]
-                if let current, current != firstNumber, start == 0x20 || start == 0xA0 { e = end }
-                let from = e
                 while e < end {
                     let c = scalars[e]
                     if c &- 0x20 < 0x5F, first.coversASCII {}
@@ -603,7 +601,7 @@ public struct TextShaper: ~Copyable {
                 }
                 // The last one could have marks on it.
                 while e > i, e < n, !text.boundary(e).contains(.grapheme) { e &-= 1 }
-                if from == i, e > i {
+                if e > i {
                     append(.text, i..<e, firstNumber, .south)
                     current = firstNumber
                     i = e
@@ -619,12 +617,12 @@ public struct TextShaper: ~Copyable {
             else if c == 0xFFFC, style.box != nil { kind = .box }
             else if Paragraph.isControl(c) { kind = .control }
             var font = FontAnswers.same
-            // Spaces stay with their surroundings, so that kerning around them survives a change of font. Those of emoji fonts are as wide as their pictures, though.
-            if kind == .text, e > i &+ 1 || c != 0x20 && c != 0xA0 || !(current.map { facts[$0].hasSpace(c) } ?? false) {
+            // Spaces are the first font's, whatever stands around them, so that they are equally wide in all of a text. If it has none, they are as wide as in the text before.
+            if kind == .text, e > i &+ 1 || c != 0x20 && c != 0xA0 || first.glyph(for: c) != 0 || !(current.map { facts[$0].hasSpace(c) } ?? false) {
                 let number = isShared ? styleIndex : ~styleIndex
                 if let known = answers.answer(scalars, i..<e, script, number) { font = known }
                 else {
-                    if let found = style.fonts.font(for: scalars, i..<e, script: script, language: style.language) { font = self.number(of: found) }
+                    if let found = style.fonts.font(for: scalars, i..<e, script: script, language: style.language, size: style.size) { font = self.number(of: found) }
                     answers.keep(font, scalars, i..<e, script, number)
                 }
             }
@@ -676,6 +674,31 @@ public struct TextShaper: ~Copyable {
 
     // MARK: - Shaping
 
+    /// Places a space that stands alone, as between words that another font draws. Returns nil if it isn't one, or the style asks for more.
+    private mutating func placeSpace(_ item: TextItem, _ scalars: Span<UInt32>, _ p: inout Paragraph) -> Range<Int>? {
+        let i = item.scalars.lowerBound, styles = p.styles
+        guard remembersWords, item.scalars.count == 1, scalars[i] == 0x20, item.gravity == .south, p.shown.isEmpty,
+              styles[item.style].glyph == nil, styles[item.style].letterSpacing == 0, styles[item.style].features.isEmpty else { return nil }
+        if facts[item.font].loneSpace == nil {
+            buffer.clear()
+            buffer.options = []
+            buffer.direction = .leftToRight; buffer.script = .common; buffer.language = .none
+            buffer.add(scalar: 0x20, cluster: 0)
+            buffer.shape(with: fonts[item.font].shaping)
+            var space: (glyph: UInt32, advance: Int32)?
+            if buffer.count == 1, buffer.positions[0].xOffset == 0, buffer.positions[0].yOffset == 0 { space = (buffer.infos[0].codepoint, buffer.positions[0].xAdvance) }
+            facts[item.font].loneSpace = .some(space)
+        }
+        guard case .some(.some(let space)) = facts[item.font].loneSpace else { return nil }
+        let at = p.glyphs.count
+        var place = GlyphPosition()
+        place.xAdvance = space.advance
+        var g = LayoutGlyph(space.glyph, i, place, .south, item.scale)
+        g.bits = LayoutGlyph.space | LayoutGlyph.expandable
+        g.advance += styles[item.style].wordSpacing
+        p.glyphs.append(g)
+        return at..<at &+ 1
+    }
     private mutating func shapeItems(_ p: inout Paragraph, _ scalars: Span<UInt32>) {
         let n = p.text.count
         p.glyphs.reserve(n)
@@ -687,7 +710,8 @@ public struct TextShaper: ~Copyable {
             let item = p.items[k]
             switch item.kind {
             case .text:
-                if let glyphs = shapeWords(item, scalars, &p) { p.items[k].glyphs = glyphs; p.items[k].hasWords = true }
+                if let glyphs = placeSpace(item, scalars, &p) { p.items[k].glyphs = glyphs }
+                else if let glyphs = shapeWords(item, scalars, &p) { p.items[k].glyphs = glyphs; p.items[k].hasWords = true }
                 else { p.items[k].glyphs = shape(item, item.scalars, &p, marksSafety: true) }
             case .tab: tabs.append(item.scalars.lowerBound)
             case .box, .control: break

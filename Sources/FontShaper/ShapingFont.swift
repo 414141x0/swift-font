@@ -161,10 +161,11 @@ public struct ShapingFont: Sendable {
         let data = face.font.data
         return horizontalAdvance(of: glyph, FontBytes(data.span.bytes))
     }
-    /// Hands over the advance of each glyph in turn, which is quicker than asking for each.
+    /// Hands over the advance of each glyph in turn, `tracking` included, which is quicker than asking for each.
     package func horizontalAdvances(of glyphs: Span<UInt16>, _ take: (Int, Int32) -> Void) {
         let data = face.font.data, b = FontBytes(data.span.bytes)
-        for i in 0..<glyphs.count { take(i, horizontalAdvance(of: UInt32(glyphs[i]), b)) }
+        let extra = tracking
+        for i in 0..<glyphs.count { take(i, horizontalAdvance(of: UInt32(glyphs[i]), b) &+ extra) }
     }
     func setAdvances(_ glyphs: Span<GlyphInfo>, _ positions: inout UniqueArray<GlyphPosition>, _ b: borrowing FontBytes) {
         var positions = positions.mutableSpan

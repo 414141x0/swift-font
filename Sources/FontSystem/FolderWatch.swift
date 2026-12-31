@@ -2,9 +2,9 @@
 // Tells when something is added to folders or taken away.
 
 import Foundation
+import Sync
 #if canImport(Darwin)
 import Dispatch
-import Synchronization
 import System
 #endif
 

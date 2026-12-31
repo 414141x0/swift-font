@@ -218,6 +218,7 @@ public func CTFontCopySupportedLanguages(_ font: CTFont) -> [String] { font.font
 public func CTFontGetGlyphsForCharacters(_ font: CTFont, _ characters: [UniChar], _ glyphs: inout [CGGlyph], _ count: CFIndex) -> Bool {
     let n = min(count, characters.count)
     while glyphs.count < n { glyphs.append(0) }
+    var glyphs = glyphs.mutableSpan
     return font.font.face.shaping.face.withCharacterMap { map in
         var all = true, i = 0
         while i < n {
@@ -285,10 +286,12 @@ public func CTFontGetAdvancesForGlyphs(_ font: CTFont, _ orientation: CTFontOrie
         let f = font.font, n = min(max(0, count), glyphs.count), k = f.size / Float(f.unitsPerEm) * f.matrix.xx
         while advances.count < n { advances.append(.zero) }
         var out = advances.mutableSpan
-        f.face.shaping.horizontalAdvances(of: glyphs.span.extracting(first: n)) { i, a in
-            let a = Double(Float(a) * k)
-            out[i] = CGSize(width: a, height: 0)
-            sum += a
+        f.face.withShaping {
+            $0.horizontalAdvances(of: glyphs.span.extracting(first: n)) { i, a in
+                let a = Double(Float(a) * k)
+                out[i] = CGSize(width: a, height: 0)
+                sum += a
+            }
         }
         return sum
     }

@@ -24,6 +24,7 @@ Make a ``StyledText``, lay it out with ``TextLayout``, or let people change it w
 - ``LayoutOptions``
 - ``TextShaper``
 - ``LayoutCache``
+- ``ShaperPool``
 - ``TextLine``
 - ``LayoutPoint``
 - ``PlacedGlyph``

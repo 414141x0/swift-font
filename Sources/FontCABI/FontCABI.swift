@@ -6,7 +6,7 @@ import FontCore
 import FontUnicode
 import FontParser
 import FontShaper
-import Synchronization
+import Sync
 
 /// The fonts that C knows by their numbers.
 private let faces = Mutex((last: UInt64(0), alive: [UInt64: ShapingFace]()))

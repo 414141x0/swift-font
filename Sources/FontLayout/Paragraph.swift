@@ -292,7 +292,7 @@ struct FontFacts: Sendable {
 }
 
 /// Shapes text. Keep one around: it reuses its memory and remembers how to shape with fonts it has seen.
-public struct TextShaper: ~Copyable {
+public struct TextShaper: ~Copyable, Sendable {
     var buffer = ShapeBuffer()
     var bidi = BidiParagraph()
     var properties: [SegmentationProperties] = []
@@ -884,32 +884,34 @@ public struct TextShaper: ~Copyable {
     // MARK: - Opportunities
 
     private func findOpportunities(_ p: inout Paragraph, _ scalars: Span<UInt32>) {
-        let n = p.contentEnd
-        var visible = 0, last = 0, found: [BreakOpportunity] = []
-        found.reserveCapacity(lineStarts.count &+ 1)
-        /// The end of the text before `i` without the white space.
-        @inline(__always) func visibleEnd(_ i: Int) -> Int {
-            var k = i
-            while k > last, Paragraph.isTrimmed(scalars[k &- 1]) { k &-= 1 }
-            if k > last { visible = k }
-            last = i
-            return visible
-        }
-        let divides = !p.style.hyphenators.isEmpty
-        func divide(before i: Int) {
-            if divides { p.forEachDivision(in: last..<i) { found.append(BreakOpportunity(position: $0, visibleEnd: visibleEnd($0), kind: .hyphen)) } }
-        }
+        let n = p.contentEnd, divides = !p.style.hyphenators.isEmpty
+        var found = Opportunities(all: [], last: 0, visible: 0)
+        found.all.reserveCapacity(lineStarts.count &+ 1)
         for start in lineStarts where start < n {
             // LS, VT and FF end a line but not the paragraph.
-            divide(before: Int(start))
             let i = Int(start), isMandatory = p.text.boundary(i).contains(.mandatoryLine)
-            let kind: BreakOpportunity.Kind = isMandatory ? .mandatory : scalars[i &- 1] == 0xAD ? .hyphen : .word
-            found.append(BreakOpportunity(position: i, visibleEnd: visibleEnd(i), kind: kind))
+            if divides { found.divide(p, before: i, scalars) }
+            found.add(i, isMandatory ? .mandatory : scalars[i &- 1] == 0xAD ? .hyphen : .word, scalars, contentEnd: i)
         }
         // White space goes to the line's end only as far as the last break before it.
-        divide(before: n)
-        found.append(BreakOpportunity(position: p.text.count, visibleEnd: visibleEnd(n), kind: .end))
-        p.opportunities = found
+        if divides { found.divide(p, before: n, scalars) }
+        found.add(p.text.count, .end, scalars, contentEnd: n)
+        p.opportunities = found.all
+    }
+    private struct Opportunities {
+        var all: [BreakOpportunity], last: Int, visible: Int
+
+        /// `contentEnd` is where the text before it ends, with the white space.
+        mutating func add(_ i: Int, _ kind: BreakOpportunity.Kind, _ scalars: Span<UInt32>, contentEnd: Int) {
+            var k = contentEnd
+            while k > last, Paragraph.isTrimmed(scalars[k &- 1]) { k &-= 1 }
+            if k > last { visible = k }
+            last = contentEnd
+            all.append(BreakOpportunity(position: i, visibleEnd: visible, kind: kind))
+        }
+        mutating func divide(_ p: borrowing Paragraph, before i: Int, _ scalars: Span<UInt32>) {
+            p.forEachDivision(in: last..<i) { add($0, .hyphen, scalars, contentEnd: $0) }
+        }
     }
 }
 

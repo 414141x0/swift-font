@@ -45,22 +45,27 @@ struct Source {
     var text: AttributedText
     let positions: Positions
     /// What each run was given, by its tag.
-    var dictionaries: [[String: Any]] = []
+    var dictionaries: [[String: Any]]
 
     init(_ s: CFAttributedString) {
-        positions = Positions(s.string)
-        guard s.runs.count > 1 else {
+        let string = s.string, runs = s.runs
+        if runs.count < 2 {
             // Most texts look the same from start to end.
-            let all = s.runs.first?.attributes ?? [:], (look, paragraph) = Self.attributes(all, tag: 0)
-            text = AttributedText(s.string, look, paragraph: paragraph.style)
-            dictionaries = [all]
-            return
-        }
+            let all = runs.first?.attributes ?? [:], (look, paragraph) = Self.attributes(all, tag: 0)
+            self = Source(text: AttributedText(string, look, paragraph: paragraph.style), positions: Positions(string), dictionaries: [all])
+        } else { self = Source(string, runs) }
+    }
+    private init(text: consuming AttributedText, positions: consuming Positions, dictionaries: consuming [[String: Any]]) {
+        self.text = text; self.positions = positions; self.dictionaries = dictionaries
+    }
+    private init(_ string: String, _ runs: [(end: Int, attributes: [String: Any])]) {
+        positions = Positions(string)
         text = AttributedText("", TextAttributes(defaultFont.font))
         var paragraphs: [(Range<Int>, CTParagraphStyle)] = []
-        let bytes = Array(s.string.utf8)
+        let bytes = Array(string.utf8)
+        dictionaries = []
         var at = 0
-        for run in s.runs {
+        for run in runs {
             let range = at..<positions.byte(run.end)
             at = range.upperBound
             let (look, paragraph) = Self.attributes(run.attributes, tag: dictionaries.count)
@@ -93,9 +98,12 @@ struct Source {
     ]
 
     private static func attributes(_ all: [String: Any], tag: Int) -> (TextAttributes, CTParagraphStyle) {
-        var a = TextAttributes((all[kCTFontAttributeName] as? CTFont ?? defaultFont).font), paragraph = CTParagraphStyle.standard, isContextColor = false, tracking: Float?
+        let font = all[kCTFontAttributeName] as? CTFont
+        var a = TextAttributes((font ?? defaultFont).font), paragraph = CTParagraphStyle.standard, isContextColor = false, tracking: Float?
         a.orientation = .sideways
         a.tag = tag
+        // Much text has a font and nothing else.
+        if all.count == (font == nil ? 0 : 1) { return (a, paragraph) }
         for (name, v) in all {
             guard let kind = kinds[name] else { continue }
             switch kind {

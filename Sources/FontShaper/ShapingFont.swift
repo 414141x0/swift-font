@@ -190,6 +190,14 @@ public struct ShapingFont: Sendable {
     package func horizontalAdvances(of glyphs: Span<UInt16>, _ take: (Int, Int32) -> Void) {
         let data = face.font.data, b = FontBytes(data.span.bytes)
         let extra = tracking
+        if growthX == 0, variedAdvances == nil, let table = face.advanceTable {
+            let n = face.glyphCount
+            for i in 0..<glyphs.count {
+                let g = Int(glyphs[i])
+                take(i, (g < n ? scaleX(b.u16(table.at &+ min(g, table.last) &* 4)) : 0) &+ extra)
+            }
+            return
+        }
         for i in 0..<glyphs.count { take(i, horizontalAdvance(of: UInt32(glyphs[i]), b) &+ extra) }
     }
     func setAdvances(_ glyphs: Span<GlyphInfo>, _ positions: inout UniqueArray<GlyphPosition>, _ b: borrowing FontBytes) {

@@ -47,9 +47,13 @@ public enum ScriptItemizer {
     /// are honoured, and a closing bracket gets the script of its opening one.
     public static func runs(in scalars: Span<UInt32>) -> [ScriptRun] { runs(in: scalars, TextSegmentation.contents(of: scalars)) }
     package static func runs(in scalars: Span<UInt32>, _ contents: TextSegmentation.Contents) -> [ScriptRun] {
-        // Plain text is one run, and there is nothing to look up.
-        guard contents.isPlain else { return allRuns(in: scalars) }
-        return scalars.isEmpty ? [] : [ScriptRun(range: 0..<scalars.count, script: contents.contains(.letters) ? .latin : .common)]
+        if let run = onlyRun(in: scalars, contents) { return run.range.isEmpty ? [] : [run] }
+        return allRuns(in: scalars)
+    }
+    /// Plain text is one run, and there is nothing to look up. `nil` if there may be several.
+    package static func onlyRun(in scalars: Span<UInt32>) -> ScriptRun? { onlyRun(in: scalars, TextSegmentation.contents(of: scalars)) }
+    private static func onlyRun(in scalars: Span<UInt32>, _ contents: TextSegmentation.Contents) -> ScriptRun? {
+        contents.isPlain ? ScriptRun(range: 0..<scalars.count, script: contents.contains(.letters) ? .latin : .common) : nil
     }
 
     static func allRuns(in scalars: Span<UInt32>) -> [ScriptRun] {

@@ -8,7 +8,7 @@ import FontRules
 import FontShaper
 import FontText
 import FontLayout
-import Synchronization
+import Sync
 
 /// The fonts that a computer has according to its rule files (`fonts.conf`), and what those rules do to a request.
 ///

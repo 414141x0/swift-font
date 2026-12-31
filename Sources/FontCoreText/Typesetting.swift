@@ -22,7 +22,7 @@ public final class CTRun {
             PlacedGlyph(glyph: glyphs[i], index: i, advance: CGSize(width: CGFloat(advances[i]), height: 0),
                         origin: CGPoint(x: CGFloat(places[i].x - pens[i].x), y: CGFloat(places[i].y - pens[i].y)))
         }
-        spreadKerning(&all, run.font)
+        do { var span = all.mutableSpan; spreadKerning(&span, run.font) }
         return (all.map(\.advance), all.map(\.origin))
     }()
     var advances: [CGSize] { steps.advances }

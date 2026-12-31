@@ -8,7 +8,7 @@ import FontParser
 import FontShaper
 import FontText
 import FontUnicode
-import Synchronization
+import Sync
 
 /// Installed fonts. Looking them all up reads only a few tables of each, a font's file once it is used.
 public final class SystemFonts: Sendable {

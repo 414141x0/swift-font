@@ -38,7 +38,8 @@ let package = Package(
         .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
         .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.6.0")),
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
-        .package(url: "https://github.com/414141x0/swift-sync.git", .upToNextMinor(from: "0.2.0")),
+        .package(url: "https://github.com/414141x0/swift-sync.git", .upToNextMinor(from: "0.2.1")),
+        .package(url: "https://github.com/414141x0/swift-parallel.git", .upToNextMinor(from: "0.2.1")),
     ],
     targets: [
         // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
@@ -69,7 +70,7 @@ let package = Package(
         ),
         .target(
             name: "FontLayout",
-            dependencies: ["FontCore", "FontUnicode", "FontPhrases", "FontParser", "FontShaper", .product(name: "SIMDKit", package: "swift-simd"), .product(name: "Sync", package: "swift-sync")],
+            dependencies: ["FontCore", "FontUnicode", "FontPhrases", "FontParser", "FontShaper", .product(name: "SIMDKit", package: "swift-simd"), .product(name: "Sync", package: "swift-sync"), .product(name: "Parallel", package: "swift-parallel")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -121,7 +122,7 @@ let package = Package(
         // MARK: - Platform Backend & C/C++ Interop Glue
         .target(
             name: "FontSystem",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontText", "FontRules"],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontText", "FontRules", .product(name: "Sync", package: "swift-sync")],
             swiftSettings: safeSettings
         ),
         .target(
@@ -132,7 +133,7 @@ let package = Package(
         .target(name: "CFontABI"),
         .target(
             name: "FontCABI",
-            dependencies: ["CFontABI", "FontCore", "FontUnicode", "FontParser", "FontShaper"],
+            dependencies: ["CFontABI", "FontCore", "FontUnicode", "FontParser", "FontShaper", .product(name: "Sync", package: "swift-sync")],
             swiftSettings: safeSettings + [.enableExperimentalFeature("SafeInteropWrappers")]
         ),
 

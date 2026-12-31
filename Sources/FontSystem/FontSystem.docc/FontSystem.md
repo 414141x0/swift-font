@@ -4,7 +4,7 @@ What comes from the operating system.
 
 ## Overview
 
-Installed fonts with ``SystemFonts``, and layout on several threads with ``ShaperPool``.
+Installed fonts with ``SystemFonts``.
 
 ## Topics
 
@@ -12,6 +12,3 @@ Installed fonts with ``SystemFonts``, and layout on several threads with ``Shape
 
 - ``SystemFonts``
 
-### Threads
-
-- ``ShaperPool``

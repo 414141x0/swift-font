@@ -342,6 +342,8 @@ public struct Font: Sendable, Equatable {
         return (0..<UInt32(glyphCount)).first { names[$0] == name }.map { GlyphID(rawValue: $0) }
     }
 
+    /// How far one glyph moves the pen in horizontal text.
+    package func advance(of glyph: GlyphID) -> Float { Float(face.shaping.horizontalAdvance(of: glyph.rawValue) &+ face.shaping.tracking) * (scale * matrix.xx) }
     /// How far each glyph moves the pen. Text needs shaping, which changes these: use `Line` for it.
     public func advances(of glyphs: [GlyphID], vertical: Bool = false) -> [Float] {
         if !vertical {

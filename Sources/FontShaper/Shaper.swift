@@ -96,7 +96,7 @@ extension ShapeBuffer {
         default: break
         }
         if !features.isEmpty { setRangeMasks(plan, features) }
-        if plan.positionsMarksByFallback { recategorizeMarks() }
+        if plan.positionsMarksByFallback, mayHaveMarks { recategorizeMarks() }
 
         // Glyphs.
         iter.featureStarts = plan.featureStarts
@@ -111,7 +111,7 @@ extension ShapeBuffer {
         if plan.zeroesMarks, plan.kind.zeroMarks == .late { zeroMarks(adjust) }
         zeroIgnorables()
         finishOffsets()
-        if plan.positionsMarksByFallback { positionMarksByFallback(font, script: plan.script, target: plan.direction, adjustOffsets: adjust) }
+        if plan.positionsMarksByFallback, mayHaveMarks { positionMarksByFallback(font, script: plan.script, target: plan.direction, adjustOffsets: adjust) }
         if direction.isBackward { reverseRange(0, len, positions: true) }
 
         // Cleanup.
@@ -418,6 +418,9 @@ extension ShapeBuffer {
         } else { deleteGlyphsInPlace { $0.isDefaultIgnorable } }
     }
 
+    /// Whether there may be characters that stand on others or can't be seen. Most text has none.
+    private var mayHaveMarks: Bool { !scratch.isDisjoint(with: [.continuations, .defaultIgnorables]) }
+
     /// Makes the flags of all glyphs of a cluster agree.
     private mutating func propagateFlags() {
         var keep = glyphFlagsMask
@@ -425,9 +428,9 @@ extension ShapeBuffer {
         let tatweel = options.contains(.produceSafeToInsertTatweel)
         var start = 0
         while start < len {
-            let end = clusterEnd(start)
-            var m: UInt32 = 0
-            for i in start..<end { m |= info[i].mask }
+            var m = info[start].mask, end = start &+ 1
+            let cluster = info[start].cluster
+            while end < len, info[end].cluster == cluster { m |= info[end].mask; end &+= 1 }
             if tatweel {
                 if m & 1 != 0 { m &= ~tatweelBit }
                 if m & tatweelBit != 0 { m |= unsafeToBreakBits }

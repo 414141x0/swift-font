@@ -12,6 +12,8 @@ import Sync
 public final class TextFont: Sendable {
     /// Unscaled: shaping happens in font units, so one result serves every size.
     public let shaping: ShapingFont
+    /// Lends it. Other modules copy it otherwise, which counts six references up and down, and there are calls that take less than a microsecond.
+    package func withShaping<Result>(_ body: (borrowing ShapingFont) -> Result) -> Result { body(shaping) }
     /// Where it was put on its axes, in their own units. Those of which nothing was said are where the font has them by itself.
     public let variation: [FontAxisSetting]
     /// In font units.

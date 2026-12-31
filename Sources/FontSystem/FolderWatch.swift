@@ -2,25 +2,22 @@
 // Tells when something is added to folders or taken away.
 
 import Foundation
-import Sync
 #if canImport(Darwin)
-import Dispatch
-import System
+package import Events
+#else
+import Sync
 #endif
 
 /// Watches folders and everything below them. Says nothing about what has changed.
 package final class FolderWatch: Sendable {
-    /// Something has changed, perhaps more than once.
-    package let changes: AsyncStream<Void>
     private let folders: [String]
-    private let out: AsyncStream<Void>.Continuation
 
     package init(_ folders: [String]) {
         self.folders = folders
-        (changes, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         #if canImport(Darwin)
         update()
         #else
+        (changes, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         let folders = folders, out = out
         poll.withLock { $0 = Task {
             var last = Self.stamps(folders)
@@ -55,37 +52,30 @@ package final class FolderWatch: Sendable {
     }
 
     #if canImport(Darwin)
-    private let sources = Mutex<[String: any DispatchSourceFileSystemObject]>([:])
-    private static let queue = DispatchQueue(label: "SwiftFont.FolderWatch", qos: .utility)
+    private let events = SystemEvents()
 
-    package func isWatching(_ path: String) -> Bool { sources.withLock { $0[path] != nil } }
+    /// Something has changed. Changes that nobody has asked for yet come together.
+    package var changes: SystemEvents { events }
+    package func isWatching(_ path: String) -> Bool { events.contains(.file(path)) }
 
     /// Follows folders that have come and gone. The kernel tells about each of them, so nothing runs in between.
     package func update() {
+        // What has happened so far is seen now.
+        events.takePending()
         // What shows up after folders were listed but before they were watched would go unnoticed. So list them again, until none is new.
         while watch(Self.existing(folders)) {}
     }
-
     /// Watches these and no others. Returns whether there were new ones.
     private func watch(_ wanted: Set<String>) -> Bool {
-        sources.withLock { all in
-            for (path, source) in all where !wanted.contains(path) || !source.data.isDisjoint(with: [.delete, .rename]) { source.cancel(); all[path] = nil }
-            var isNew = false
-            for path in wanted where all[path] == nil {
-                guard let file = try? FileDescriptor.open(FilePath(path), .readOnly, options: .eventOnly) else { continue }
-                let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: file.rawValue, eventMask: [.write, .delete, .rename, .link], queue: Self.queue)
-                let out = out
-                source.setEventHandler { out.yield() }
-                source.setCancelHandler { try? file.close() }
-                source.activate()
-                all[path] = source
-                isNew = true
-            }
-            return isNew
-        }
+        for case .file(let path, _) in events.sources where !wanted.contains(path) { events.remove(.file(path)) }
+        var isNew = false
+        for path in wanted where !isWatching(path) { if events.add(.file(path)) { isNew = true } }
+        return isNew
     }
-    deinit { sources.withLock { for s in $0.values { s.cancel() } }; out.finish() }
     #else
+    /// Something has changed, perhaps more than once.
+    package let changes: AsyncStream<Void>
+    private let out: AsyncStream<Void>.Continuation
     private let poll = Mutex<Task<Void, Never>?>(nil)
     package func update() {}
     private static func stamps(_ folders: [String]) -> [String: Date] {

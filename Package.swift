@@ -40,6 +40,7 @@ let package = Package(
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
         .package(url: "https://github.com/414141x0/swift-sync.git", .upToNextMinor(from: "0.2.1")),
         .package(url: "https://github.com/414141x0/swift-parallel.git", .upToNextMinor(from: "0.2.1")),
+        .package(url: "https://github.com/414141x0/swift-executors.git", .upToNextMinor(from: "0.2.2")),
     ],
     targets: [
         // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
@@ -122,7 +123,7 @@ let package = Package(
         // MARK: - Platform Backend & C/C++ Interop Glue
         .target(
             name: "FontSystem",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontText", "FontRules", .product(name: "Sync", package: "swift-sync")],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontText", "FontRules", .product(name: "Sync", package: "swift-sync"), .product(name: "Events", package: "swift-executors")],
             swiftSettings: safeSettings
         ),
         .target(

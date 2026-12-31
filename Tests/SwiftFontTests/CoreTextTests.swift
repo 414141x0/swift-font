@@ -273,5 +273,24 @@ private func box(_ w: CGFloat, _ h: CGFloat) -> CGPath { CGPath(rect: CGRect(x: 
             #expect(mode == 3 ? ink == 0 && off == 0 : ink > 0 && off / ink < 0.15, "\(font) \(mode): \(off / ink)")
         }
     }
+
+    /// Many threads at once get the same widths and the same pixels as one.
+    @Test func manyThreads() async throws {
+        @Sendable func make(_ i: Int) -> (Double, [UInt8]) {
+            let (font, text) = [("Georgia", "Hamburgefonts AV"), ("Helvetica", "Office flow"), ("HiraginoSans-W3", "漢字の文"), ("GeezaPro", "العربية")][i % 4]
+            let line = FontCoreText.CTLineCreateWithAttributedString(CFAttributedString(string: text + " \(i / 4 % 5)", attributes: ["NSFont": ourFont(font, 20)]))
+            let c = CG.CGContext(data: nil, width: 200, height: 40, bitsPerComponent: 8, bytesPerRow: 800, space: CG.CGColorSpace(name: CG.CGColorSpace.sRGB)!, bitmapInfo: CG.CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.textPosition = CGPoint(x: 5, y: 12)
+            FontCoreText.CTLineDraw(line, c)
+            return (FontCoreText.CTLineGetTypographicBounds(line, nil, nil, nil), c.data ?? [])
+        }
+        let alone = (0..<20).map(make)
+        #expect(alone.allSatisfy { $0.0 > 0 && $0.1.contains { $0 != 0 } })
+        let wrong = await withTaskGroup(of: Int.self) { group in
+            for t in 0..<16 { group.addTask { (0..<200).count { let i = ($0 * 7 + t) % 20, (width, pixels) = make(i); return width != alone[i].0 || pixels != alone[i].1 } } }
+            return await group.reduce(0, +)
+        }
+        #expect(wrong == 0)
+    }
 }
 #endif

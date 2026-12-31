@@ -5,7 +5,7 @@ import CG
 import FontCore
 import FontDrawing
 import FontGraphics
-import Synchronization
+import Sync
 
 extension Path {
     /// The same shape, seen through a transform.
@@ -39,5 +39,5 @@ struct PathMaker: OutlineSink {
     }
 }
 
-/// Shared by everything that is drawn, since it keeps the pixels of glyphs.
-let painter = Mutex(TextPainter())
+/// Shared by everything that is drawn, since they keep the pixels of glyphs. A thread alone always gets the same one, others at the same time have their own.
+let painters = PerCore<TextPainter> { TextPainter() }

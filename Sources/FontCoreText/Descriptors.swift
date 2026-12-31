@@ -10,7 +10,7 @@ import FontShaper
 import FontSystem
 import FontText
 import FontUnicode
-import Synchronization
+import Sync
 
 // MARK: - Descriptors
 

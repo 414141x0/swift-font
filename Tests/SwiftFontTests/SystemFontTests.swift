@@ -60,6 +60,26 @@ struct SystemFontTests {
         #expect(font("ja") !== font("ko") && font("ja") != nil)
     }
 
+    /// The table of names says what a look at every font would say, also after some are gone.
+    @Test func namesOfFonts() throws {
+        var library = SystemFonts.shared.library
+        func same(_ a: String, _ b: String) -> Bool { FamilyName(a) == FamilyName(b) }
+        func search(_ name: String) -> Int? { library.fonts.firstIndex { $0.isDrawable && (same($0.postScriptName, name) || same($0.fullName, name)) } }
+        for f in library.fonts.prefix(300) where !f.postScriptName.isEmpty && !f.fullName.isEmpty {
+            #expect(library.index(named: f.postScriptName) == search(f.postScriptName))
+            #expect(library.index(named: f.fullName.uppercased()) == search(f.fullName))
+        }
+        #expect(library.index(named: "No Such Font") == nil && library.index(named: "") == nil)
+        // The same font twice: the first counts until it is gone.
+        let first = try #require(library.index(named: "Helvetica")), second = library.add(library.fonts[first])
+        #expect(library.index(named: "helvetica") == first)
+        library.remove(first)
+        #expect(library.index(named: "Helvetica") == second && search("Helvetica") == second)
+        library.remove(second)
+        #expect(library.index(named: "Helvetica") == nil)
+        #expect(library.index(named: "Georgia") == search("Georgia"))
+    }
+
     @Test("Families that aren't there are replaced")
     func substitutes() throws {
         var library = SystemFonts.shared.library

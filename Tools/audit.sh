@@ -8,10 +8,10 @@ out=$(mktemp -d)
 trap "rm -rf '$out'" EXIT
 export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
 flags=(-O -wmo -package-name SwiftFont -parse-as-library -swift-version 6 -enable-experimental-feature Embedded
-       -enable-experimental-feature Lifetimes -strict-memory-safety -warnings-as-errors -I $out)
+       -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out -I $root/.build/checkouts/swift-parallel/Sources/CParallel)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages $root/.build/checkouts $root:h)
-targets=(SIMDKit GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
+targets=(SIMDKit Parallel GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
 failed=0
 for m in $targets; do
     sources=($root/Sources/$m(N) $^packages/*/Sources/$m(N))

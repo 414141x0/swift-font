@@ -8,7 +8,7 @@ import FontGraphics
 import FontLayout
 import FontShaper
 import FontText
-import Synchronization
+import Sync
 
 public final class CTRun {
     let run: GlyphRun, positions: Positions, attributes: [String: Any]
@@ -37,7 +37,7 @@ public final class CTLine {
         ContextSink.draw(into: context) { sink in
             // Lines are drawn with y pointing down.
             sink.push(AffineTransform2D(xx: 1, yx: 0, xy: 0, yy: -1, dx: Float(p.x), dy: Float(p.y)))
-            painter.withLock { $0.nextFrame(); line.draw(at: .zero, scale: scale, with: &$0, into: &sink) }
+            painters.withFirstFree { $0.nextFrame(); line.draw(at: .zero, scale: scale, with: &$0, into: &sink) }
             sink.popTransform()
         }
     }
@@ -115,7 +115,7 @@ public func CTRunDraw(_ run: CTRun, _ context: CGContext, _ range: CFRange) {
         let scale = context.pixelsPerPoint, glyphs = run.run, range = run.range(range)
         ContextSink.draw(into: context) { sink in
             sink.push(AffineTransform2D(xx: 1, yx: 0, xy: 0, yy: -1, dx: 0, dy: 0))
-            painter.withLock { $0.nextFrame(); glyphs.draw(range, at: .zero, scale: scale, with: &$0, into: &sink) }
+            painters.withFirstFree { $0.nextFrame(); glyphs.draw(range, at: .zero, scale: scale, with: &$0, into: &sink) }
             sink.popTransform()
         }
     }
@@ -123,11 +123,11 @@ public func CTRunDraw(_ run: CTRun, _ context: CGContext, _ range: CFRange) {
 
 // MARK: - Lines
 
-/// Knows the words of the last lines.
-private let shaper = Mutex(TextShaper())
+/// They know the words of the last lines. A thread alone always gets the same one, others at the same time have their own.
+private let shapers = PerCore<TextShaper> { TextShaper() }
 public func CTLineCreateWithAttributedString(_ string: CFAttributedString) -> CTLine {
     let s = Source(string), text = s.text
-    let line = shaper.withLock { shaper in
+    let line = shapers.withFirstFree { shaper in
         var own = TextShaper()
         swap(&own, &shaper)
         var t = Typesetter(text, shaper: own)

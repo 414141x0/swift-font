@@ -150,6 +150,8 @@ public struct FontAxisSetting: Equatable, Sendable {
 public struct FontLibrary: Sendable {
     public private(set) var fonts: [FontDescription] = []
     private var families: [FamilyName: [Int]] = [:]
+    /// The first font that can be drawn of each PostScript and full name.
+    private var singles: [FamilyName: Int] = [:]
     /// What to use for families that aren't there, before trying families that are known to be similar.
     private(set) var substitutes: [FamilyName: [String]] = [:]
 
@@ -160,14 +162,32 @@ public struct FontLibrary: Sendable {
         let index = fonts.count
         fonts.append(font)
         for name in font.names { families[name, default: []].append(index) }
+        note(index)
         return index
     }
+    private mutating func note(_ index: Int) {
+        let font = fonts[index]
+        guard font.isDrawable else { return }
+        for name in [font.postScriptName, font.fullName] where !name.isEmpty {
+            let name = FamilyName(name)
+            if singles[name] == nil { singles[name] = index }
+        }
+    }
+
+    /// The font whose PostScript or full name this is.
+    package func index(named name: String) -> Int? { singles[FamilyName(name)] }
 
     /// Takes a font away. The numbers of the others stay what they are.
     public mutating func remove(_ index: Int) {
         for name in fonts[index].names { families[name]?.removeAll { $0 == index }; if families[name]?.isEmpty == true { families[name] = nil } }
+        let names = [fonts[index].postScriptName, fonts[index].fullName].map { FamilyName($0) }
         fonts[index] = FontDescription()
         fonts[index].isDrawable = false
+        // Another font may have had the same name all along.
+        if names.contains(where: { singles[$0] == index }) {
+            singles = [:]
+            for i in fonts.indices { note(i) }
+        }
     }
 
     /// Sets which families to use in place of one that isn't there, best first.

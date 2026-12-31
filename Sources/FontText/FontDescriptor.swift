@@ -143,9 +143,10 @@ public struct FontDescriptor: Equatable, Sendable {
         let library = source.library()
         if let index, index < library.fonts.count, library.fonts[index].isDrawable { return finish(library.match(among: [index], query)) }
         if let name {
-            for (i, f) in library.fonts.enumerated() where f.isDrawable && (Self.same(f.postScriptName, name) || Self.same(f.fullName, name)) {
+            if let i = library.index(named: name) {
                 // The name says it all; asking for a bold version would make one up.
-                var m = library.match(among: [i], FontQuery(weight: weight ?? 400, width: width ?? 100, isItalic: f.isItalic || traits.contains(.italic)))
+                let isItalic = library.fonts[i].isItalic || traits.contains(.italic)
+                var m = library.match(among: [i], FontQuery(weight: weight ?? 400, width: width ?? 100, isItalic: isItalic))
                 m?.axes.removeAll { weight == nil && $0.tag == .wght || width == nil && $0.tag == .wdth }
                 return finish(m)
             }

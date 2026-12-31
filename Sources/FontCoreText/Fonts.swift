@@ -283,7 +283,7 @@ public func CTFontDrawGlyphs(_ font: CTFont, _ glyphs: [CGGlyph], _ positions: [
     context.within(CGAffineTransform(a: tm.a, b: tm.b, c: tm.c, d: tm.d, tx: 0, ty: 0)) {
         let ppem = font.font.size * context.pixelsPerPoint, face = font.font.face
         ContextSink.draw(into: context) { sink in
-            painter.withLock { painter in
+            painters.withFirstFree { painter in
                 painter.nextFrame()
                 for i in 0..<min(count, glyphs.count, positions.count) {
                     let t = AffineTransform2D(xx: m.xx * k, yx: m.yx * k, xy: m.xy * k, yy: m.yy * k, dx: m.dx + Float(positions[i].x), dy: m.dy + Float(positions[i].y))

@@ -38,6 +38,7 @@ let package = Package(
         .package(url: "https://github.com/414141x0/swift-simd.git", from: "0.2.0"),
         .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.6.0")),
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
+        .package(url: "https://github.com/414141x0/swift-sync.git", .upToNextMinor(from: "0.2.0")),
     ],
     targets: [
         // MARK: - Pure Embedded Swift, Strictly Memory-Safe Targets (Zero `unsafe`)
@@ -98,7 +99,7 @@ let package = Package(
         ),
         .target(
             name: "FontCoreText",
-            dependencies: [.product(name: "CG", package: "swift-cg"), "FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", "FontDrawing", "FontText", "FontSystem"],
+            dependencies: [.product(name: "CG", package: "swift-cg"), .product(name: "Sync", package: "swift-sync"), "FontCore", "FontUnicode", "FontParser", "FontShaper", "FontLayout", "FontGraphics", "FontDrawing", "FontText", "FontSystem"],
             swiftSettings: safeSettings
         ),
         .target(

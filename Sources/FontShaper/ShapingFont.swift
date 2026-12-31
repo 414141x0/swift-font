@@ -4,6 +4,7 @@
 import FontCore
 import FontParser
 import FontUnicode
+import Sync
 
 /// Bounding box of a glyph's ink. `height` is negative: it runs down from `yBearing`.
 public struct GlyphExtents: Equatable, BitwiseCopyable, Sendable {
@@ -38,6 +39,36 @@ func units(_ v: Float) -> Int32 {
 }
 @inline(__always) func saturated(_ v: Int) -> Int32 { Int32(clamping: v) }
 
+/// How wide glyphs are somewhere on a font's axes. Worked out for all of them when a text first asks, as most fonts that are made are only looked at.
+private final class VariedAdvances: Sendable {
+    private let face: ShapingFace, outlines: GlyphOutlines
+    private let made = OnceCell<[UInt16]>()
+
+    /// `nil` if the widths don't vary.
+    init?(_ face: ShapingFace, _ outlines: GlyphOutlines) {
+        guard face.hasHorizontalMetrics, face.font.offset(of: .hvar, atLeast: 20) != 0 || face.font.hasTable(.gvar) else { return nil }
+        self.face = face; self.outlines = outlines
+    }
+    var values: [UInt16] { made.getOrInitialize { make() } }
+
+    private func make() -> [UInt16] {
+        let font = face.font, b = font.bytes, count = face.glyphCount, hvar = font.offset(of: .hvar, atLeast: 20)
+        var all: [UInt16] = []
+        all.reserveCapacity(count)
+        if hvar != 0 {
+            let map = b.u32(hvar &+ 8), variations = ItemVariations(b, hvar &+ b.u32(hvar &+ 4), coordinates: outlines.coordinates)
+            variations.forEachDelta(b, map: map == 0 ? 0 : hvar &+ map, count: count) { all.append(UInt16(clamping: Int32(face.advance(of: $0, b)) &+ units($1))) }
+        } else {
+            var outliner = GlyphOutliner(outlines)
+            for g in 0..<count {
+                let isSound = outliner.loadMetrics(of: UInt32(g))
+                all.append(isSound ? UInt16(clamping: units(outliner.metrics[1].x - outliner.metrics[0].x)) : UInt16(clamping: face.unitsPerEm / 2))
+            }
+        }
+        return all
+    }
+}
+
 public struct ShapingFont: Sendable {
     public let face: ShapingFace
     /// What one em measures in the output, e.g. 16 × 64 for 16 px in 26.6 fixed point. Defaults to font units.
@@ -68,8 +99,8 @@ public struct ShapingFont: Sendable {
     let outlines: GlyphOutlines
     /// Scalar of every region in GDEF's variation store at `coordinates`.
     let regionScalars: [Float]
-    /// Advances at `coordinates`; empty when they are the face's own.
-    let variedAdvances: [Int32]
+    /// Advances at `coordinates`, or `nil` when they are the face's own.
+    private let variedAdvances: VariedAdvances?
 
     public init(
         _ face: ShapingFace, xScale: Int32? = nil, yScale: Int32? = nil, xPPEM: Int = 0, yPPEM: Int = 0,
@@ -91,28 +122,17 @@ public struct ShapingFont: Sendable {
         outlines = isDefault ? face.outlines : GlyphOutlines(face.font, coordinates: coordinates)
         usesDevices = xPPEM != 0 || yPPEM != 0 || !isDefault
 
-        var scalars: [Float] = [], varied: [Int32] = []
+        var scalars: [Float] = []
         var up = Float(face.ascender), down = Float(face.descender)
         if !isDefault {
-            let font = face.font, b = font.bytes, mvar = face.font.offset(of: .mvar, atLeast: 12), hvar = face.font.offset(of: .hvar, atLeast: 20)
+            let font = face.font, b = font.bytes, mvar = face.font.offset(of: .mvar, atLeast: 12)
             if mvar != 0 {
                 up = abs(up + Self.metricDelta(b, mvar, 0x6861_7363, at: coordinates)) // hasc
                 down = -abs(down + Self.metricDelta(b, mvar, 0x6864_7363, at: coordinates)) // hdsc
             }
             if face.layoutVariations != 0 { scalars = ItemVariations(b, face.layoutVariations, coordinates: coordinates).scalars }
-            if hvar != 0, face.hasHorizontalMetrics {
-                let map = b.u32(hvar &+ 8), variations = ItemVariations(b, hvar &+ b.u32(hvar &+ 4), coordinates: coordinates)
-                varied.reserveCapacity(face.glyphCount)
-                variations.forEachDelta(b, map: map == 0 ? 0 : hvar &+ map, count: face.glyphCount) { varied.append(max(0, Int32(face.advance(of: $0, b)) &+ units($1))) }
-            } else if face.font.hasTable(.gvar), face.hasHorizontalMetrics {
-                varied.reserveCapacity(face.glyphCount)
-                var outliner = GlyphOutliner(outlines)
-                for g in 0..<face.glyphCount {
-                    let isSound = outliner.loadMetrics(of: UInt32(g))
-                    varied.append(isSound ? max(0, units(outliner.metrics[1].x - outliner.metrics[0].x)) : Int32(em / 2))
-                }
-            }
         }
+        variedAdvances = isDefault ? nil : VariedAdvances(face, outlines)
         let scale = Float(self.yScale) / Float(em)
         self.style = style
         boldX = units(Float(self.xScale) * style.boldX)
@@ -122,7 +142,6 @@ public struct ShapingFont: Sendable {
         ascender = units(isUnscaled ? up : up * scale) &+ (style.keepsAdvances ? boldY / 2 : boldY)
         descender = units(isUnscaled ? down : down * scale) &- (style.keepsAdvances ? boldY &- boldY / 2 : 0)
         regionScalars = scalars
-        variedAdvances = varied
     }
 
     // MARK: Scaling
@@ -142,9 +161,21 @@ public struct ShapingFont: Sendable {
         let data = face.font.data
         return horizontalAdvance(of: glyph, FontBytes(data.span.bytes))
     }
+    /// Hands over the advance of each glyph in turn, which is quicker than asking for each.
+    package func horizontalAdvances(of glyphs: Span<UInt16>, _ take: (Int, Int32) -> Void) {
+        let data = face.font.data, b = FontBytes(data.span.bytes)
+        for i in 0..<glyphs.count { take(i, horizontalAdvance(of: UInt32(glyphs[i]), b)) }
+    }
     func setAdvances(_ glyphs: Span<GlyphInfo>, _ positions: inout UniqueArray<GlyphPosition>, _ b: borrowing FontBytes) {
         var positions = positions.mutableSpan
-        guard variedAdvances.isEmpty, growthX == 0, let table = face.advanceTable else {
+        if let varied = variedAdvances?.values {
+            for i in 0..<glyphs.count {
+                let g = Int(glyphs[i].codepoint), v = g < varied.count ? scaleX(Int(varied[g])) : 0
+                positions[i].xAdvance = growthX != 0 && v != 0 ? v &+ growthX : v
+            }
+            return
+        }
+        guard growthX == 0, let table = face.advanceTable else {
             for i in 0..<glyphs.count { positions[i].xAdvance = horizontalAdvance(of: glyphs[i].codepoint, b) }
             return
         }
@@ -161,7 +192,7 @@ public struct ShapingFont: Sendable {
     @inline(__always)
     private func naturalAdvance(of glyph: UInt32, _ b: borrowing FontBytes) -> Int32 {
         let g = Int(glyph)
-        if !variedAdvances.isEmpty { return g < variedAdvances.count ? scaleX(Int(variedAdvances[g])) : 0 }
+        if let varied = variedAdvances?.values { return g < varied.count ? scaleX(Int(varied[g])) : 0 }
         return scaleX(face.hasHorizontalMetrics ? face.advance(of: g, b) : face.unitsPerEm / 2)
     }
 

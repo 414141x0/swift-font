@@ -342,7 +342,7 @@ extension Paragraph {
     mutating func addUp(from i: Int) {
         var k = i &>> 4, x = k > 0 ? sums[k &- 1] : 0
         let n = text.count &>> 4
-        sums.removeSubrange(min(k, sums.count)...)
+        if k < sums.count { sums.removeSubrange(k...) }
         guard k < n else { return }
         sums.reserveCapacity(n)
         while k < n {

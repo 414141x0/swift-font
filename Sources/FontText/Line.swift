@@ -163,6 +163,44 @@ extension GlyphRun {
     }
 }
 
+/// Makes lines one after the other. That is quicker than each by itself, most of all if they look the same.
+///
+///     var maker = LineMaker()
+///     let lines = titles.map { maker.line(AttributedText($0, TextAttributes(font))) }
+public struct LineMaker: ~Copyable {
+    private var shaper = TextShaper()
+    /// The text before, if it looked the same everywhere and was a single paragraph.
+    private var last: (attributes: TextAttributes, paragraph: ParagraphStyle, isVertical: Bool, text: StyledText)?
+    public init() {}
+
+    /// All of a text on one line, whatever line breaks it has.
+    public mutating func line(_ text: AttributedText, vertical: Bool = false) -> Line {
+        // A long text isn't worth keeping.
+        let look = text.utf8.count < shaper.longText ? text.onlyLook : nil
+        if let look, last != nil, last!.isVertical == vertical, last!.attributes.isAlike(look.attributes[0]), last!.paragraph == look.paragraph {
+            last!.text.setText(text.utf8)
+            if let p = shaper.onlyParagraph(of: last!.text, vertical: vertical, isAlike: true) { return line(p, look.attributes) }
+        }
+        last = nil
+        let s = text.styled(vertical: vertical)
+        if s.rubies.isEmpty, !text.hasLists, let p = shaper.onlyParagraph(of: s.text, vertical: vertical) {
+            if let look { last = (look.attributes[0], look.paragraph, vertical, s.text) }
+            return line(p, s.attributes)
+        }
+        var own = TextShaper()
+        swap(&own, &shaper)
+        var t = Typesetter(text, vertical: vertical, shaper: own)
+        let line = t.wholeLine()
+        shaper = t.finish()
+        return line
+    }
+    private mutating func line(_ p: consuming Paragraph, _ attributes: [TextAttributes]) -> Line {
+        var height = Line.Height(attributes)
+        let range = p.range, (layout, trailing) = TextLayout.line(p, shaper: &shaper) { height.add($0) }
+        return Line(layout, attributes, range, height.bounds(empty: attributes[0].font), trailing)
+    }
+}
+
 /// One line of text. Its start is at 0 on its baseline, and it includes the white space at its end.
 ///
 ///     let line = Line(AttributedText("Hello", TextAttributes(font)))
@@ -190,25 +228,35 @@ public struct Line: Sendable {
 
     /// All of a text on one line, whatever line breaks it has.
     public init(_ text: AttributedText, vertical: Bool = false) {
-        var t = Typesetter(text, vertical: vertical)
-        self = t.wholeLine()
+        var maker = LineMaker()
+        self = maker.line(text, vertical: vertical)
     }
-
     init(_ layout: TextLayout, _ attributes: [TextAttributes], _ range: Range<Int>, empty: Font) {
+        var height = Height(attributes)
+        let trailing = layout.lookAtRuns { height.add($0) }
+        self.init(layout, attributes, range, height.bounds(empty: empty), trailing)
+    }
+    fileprivate init(_ layout: TextLayout, _ attributes: [TextAttributes], _ range: Range<Int>, _ height: TypographicBounds, _ trailing: Float) {
         self.layout = layout; self.attributes = attributes; self.range = range
-        trailingWhitespaceWidth = layout.trailingWidth
+        trailingWhitespaceWidth = trailing
         shift = layout.lines[0].isRightToLeft ? trailingWhitespaceWidth : 0
-        var b = TypographicBounds()
-        var isEmpty = true
-        for r in layout.runs() where r.kind != .tab {
+        bounds = height
+        bounds.width = layout.width + trailing
+    }
+    /// How high the runs of a line are together.
+    fileprivate struct Height {
+        private let attributes: [TextAttributes]
+        private var b = TypographicBounds(), isEmpty = true
+        init(_ a: [TextAttributes]) { attributes = a }
+        mutating func add(_ r: LineRun) {
+            if r.kind == .tab { return }
             let h = GlyphRun.height(r, raised: true, attributes[r.tag].lineHeight)
             b.ascent = isEmpty ? h.ascent : max(b.ascent, h.ascent); b.descent = isEmpty ? h.descent : max(b.descent, h.descent); b.leading = max(b.leading, h.leading)
             isEmpty = false
         }
-        if isEmpty { b.ascent = empty.ascent; b.descent = empty.descent; b.leading = empty.leading }
-        b.ascent = max(0, b.ascent); b.descent = max(0, b.descent)
-        b.width = layout.width + trailingWhitespaceWidth
-        bounds = b
+        func bounds(empty: Font) -> TypographicBounds {
+            isEmpty ? TypographicBounds(ascent: max(0, empty.ascent), descent: max(0, empty.descent), leading: empty.leading) : TypographicBounds(ascent: max(0, b.ascent), descent: max(0, b.descent), leading: b.leading)
+        }
     }
 
     public var isRightToLeft: Bool { layout.lines[0].isRightToLeft }
@@ -286,7 +334,7 @@ public struct Line: Sendable {
         var ascent: Float = 0, descent: Float = 0, leading: Float = 0, isEmpty = true
         func add(_ h: TypographicBounds, _ font: Font, _ shift: Float) {
             let d = (h.descent + 0.5).rounded(.down), g = h.leading > 0 ? (h.leading + 0.5).rounded(.down) : h.leading
-            let room = widens && h.leading == 0 && font.needsRoom ? (h.ascent + h.descent) * 0.2 : 0, a = (h.ascent + room + 0.5).rounded(.down)
+            let room = widens && h.leading == 0 && font.face.needsRoom ? (h.ascent + h.descent) * 0.2 : 0, a = (h.ascent + room + 0.5).rounded(.down)
             ascent = isEmpty ? a + shift : max(ascent, a + shift); descent = isEmpty ? d - shift : max(descent, d - shift); leading = isEmpty ? g : max(leading, g)
             isEmpty = false
         }

@@ -268,7 +268,7 @@ private func error(_ e: CTFontManagerError, _ url: URL? = nil) -> CFError {
 }
 private func visible(_ library: FontLibrary) -> [FontDescription] { library.fonts.filter { $0.isDrawable && !FamilyName($0.family).isHidden } }
 
-public func CTFontManagerCopyAvailablePostScriptNames() -> [String] { Set(visible(SystemFonts.shared.library).map(\.postScriptName)).sorted() }
+public func CTFontManagerCopyAvailablePostScriptNames() -> [String] { Set(visible(SystemFonts.shared.library).flatMap { [$0.postScriptName] + $0.instances.map(\.postScriptName) }).sorted() }
 public func CTFontManagerCopyAvailableFontFamilyNames() -> [String] { FontCollection(in: .system).families.sorted { CTFontManagerCompareFontFamilyNames($0, $1) == .compareLessThan } }
 public func CTFontManagerCopyAvailableFontURLs() -> [URL] {
     var seen: Set<String> = []
@@ -276,15 +276,9 @@ public func CTFontManagerCopyAvailableFontURLs() -> [URL] {
 }
 public func CTFontManagerCompareFontFamilyNames(_ a: String, _ b: String, _ context: Any? = nil) -> CFComparisonResult { CFComparisonResult(rawValue: SystemUser.compare(a, b))! }
 
-private func faces(_ data: [UInt8]) -> [Font] {
-    var out: [Font] = [], n = 1
-    if data.count > 12, data[0..<4].elementsEqual("ttcf".utf8) { n = Int(data[8]) << 24 | Int(data[9]) << 16 | Int(data[10]) << 8 | Int(data[11]) }
-    for i in 0..<min(n, 1024) { if let f = try? Font(data: data, index: i) { out.append(f) } }
-    return out
-}
+private func faces(_ data: [UInt8]) -> [Font] { (0..<min(FontFace.count(in: data.span), 1024)).compactMap { try? Font(data: data, index: $0) } }
 public func CTFontManagerCreateFontDescriptorsFromURL(_ fileURL: URL) -> [CTFontDescriptor]? {
-    guard let data = SystemFile.contents(of: fileURL.path) else { return nil }
-    let all = faces(data).map { CTFontDescriptor($0.descriptor.with($0.postScriptName)) }
+    let all = SystemFile.fonts(in: fileURL.path).map { CTFontDescriptor($0.descriptor.with($0.postScriptName)) }
     return all.isEmpty ? nil : all
 }
 extension FontDescriptor { fileprivate func with(_ name: String) -> FontDescriptor { with { $0.name = name; $0.size = nil } } }

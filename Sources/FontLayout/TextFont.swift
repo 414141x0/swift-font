@@ -5,12 +5,15 @@ import FontCore
 import FontParser
 import FontShaper
 import FontUnicode
+import Sync
 
 /// A font at a point in its design space, with everything line layout needs to know about it. Share one instance
 /// between all the text that uses it; sizes are chosen per piece of text.
 public final class TextFont: Sendable {
     /// Unscaled: shaping happens in font units, so one result serves every size.
     public let shaping: ShapingFont
+    /// Where it was put on its axes, in their own units. Those of which nothing was said are where the font has them by itself.
+    public let variation: [FontAxisSetting]
     /// In font units.
     public let metrics: FontMetrics
     /// Whether the font draws in colour, as emoji fonts do.
@@ -21,13 +24,22 @@ public final class TextFont: Sendable {
     let letters: LetterSize
     /// Whether the font has all letters, digits and signs of ASCII.
     let coversASCII: Bool
+    /// Whether it is one of the old fonts whose lines Core Text sets further apart than they ask for.
+    package let needsRoom: Bool
 
     /// `pointSize` matters only to fonts that adapt to it, and then the font is for that size alone.
     public init(_ face: ShapingFace, axes: [(Tag, Float)] = [], style: SyntheticStyle = SyntheticStyle(), pointSize: Float = 0) {
         let position = axes.isEmpty ? [] : face.font.normalizedCoordinates(for: axes)
+        variation = axes.map { FontAxisSetting(tag: $0.0, value: $0.1) }
         shaping = ShapingFont(face, pointSize: pointSize, coordinates: position, style: style)
-        metrics = FontMetrics(face.font, coordinates: shaping.coordinates)
-        let font = face.font
+        let font = face.font, name = font.name(6) ?? ""
+        var metrics = FontMetrics(font, coordinates: shaping.coordinates)
+        // Apple's systems set these next to San Francisco, and lines with them are as high as those without.
+        if name.utf8.first == 0x2E, [".PingFangUIText", ".CJKSymbolsFallback", ".HiraKakuInterface", ".HiraginoSansGBInterface"].contains(where: { name.hasPrefix($0) }) {
+            metrics.ascender = metrics.unitsPerEm * 0.96679688; metrics.descender = metrics.unitsPerEm * -0.2109375; metrics.lineGap = 0
+        }
+        self.metrics = metrics
+        needsRoom = Self.needsRoom(name)
         adaptsToSize = font.hasTable(.trak) || font.axes.contains { $0.tag == .opsz }
         hasColor = font.hasTable(.colr) || font.hasTable(.sbix) || font.hasTable(.cbdt) || font.hasTable(.svg)
         var coversASCII = true
@@ -35,6 +47,35 @@ public final class TextFont: Sendable {
         self.coversASCII = coversASCII
         letters = LetterSize(metrics, shaping)
     }
+
+    private static func needsRoom(_ name: String) -> Bool {
+        for (start, others) in [("Helvetica", "HelveticaNeue"), ("Times-", ""), ("Courier", "CourierNew"), ("Palatino-", ""), ("HoeflerText-", "HoeflerText-Ornaments"), ("Skia-", ""), ("GranthaSangamMN-", "")]
+        where name.hasPrefix(start) && (others.isEmpty || !name.hasPrefix(others)) { return true }
+        return ["AcademyEngravedLetPlain", "PartyLetPlain", "STSong", "Sathu", "Silom"].contains(name)
+    }
+
+    /// The same as `init`, but fonts that were asked for lately are not made again. For those that are another font at each size.
+    package static func shared(_ face: ShapingFace, axes: [(Tag, Float)], style: SyntheticStyle, pointSize: Float) -> TextFont {
+        var h = Hasher()
+        h.combine(ObjectIdentifier(face)); h.combine(pointSize); h.combine(style.boldX); h.combine(style.slant)
+        for a in axes { h.combine(a.0.rawValue); h.combine(a.1) }
+        let key = h.finalize()
+        func isWanted(_ f: TextFont) -> Bool {
+            guard f.shaping.face === face, f.shaping.pointSize == pointSize, f.shaping.style == style, f.variation.count == axes.count else { return false }
+            for i in axes.indices where f.variation[i].tag != axes[i].0 || f.variation[i].value != axes[i].1 { return false }
+            return true
+        }
+        if let known = recent.withLock({ r in r.keys.firstIndex(of: key).map { r.fonts[$0] } }), isWanted(known) { return known }
+        let made = TextFont(face, axes: axes, style: style, pointSize: pointSize)
+        recent.withLock { r in
+            if r.fonts.count < 64 { r.keys.append(key); r.fonts.append(made); return }
+            r.keys[r.oldest] = key; r.fonts[r.oldest] = made
+            r.oldest = (r.oldest &+ 1) & 63
+        }
+        return made
+    }
+    private struct Recent { var keys: [Int] = [], fonts: [TextFont] = [], oldest = 0 }
+    private static let recent = Mutex(Recent())
 
     public convenience init(data: [UInt8], index: Int = 0, axes: [(Tag, Float)] = []) throws(FontError) {
         self.init(try ShapingFace(data: data, index: index), axes: axes)
@@ -93,17 +134,20 @@ public struct FallbackRequest: Sendable {
 struct FontAnswers: Sendable {
     /// Said of characters that are drawn with whatever drew the one before.
     static let same = -1
-    private struct Answer: BitwiseCopyable { var scalar = UInt32.max, script = Script.common, style: Int16 = 0, font: Int16 = 0 }
+    private struct Answer: BitwiseCopyable { var scalar = UInt32.max, script = Script.common, style: Int16 = 0, font: Int16 = 0, round: UInt16 = 0 }
     private struct Key: Hashable { var scalars: SIMD4<UInt32>, script: Script, style: Int }
     /// For characters of one scalar, by its last bits.
     private var single: [Answer] = []
     private var others: [Key: Int] = [:]
     private var isEmpty = true
+    /// Answers of other rounds don't count.
+    private var round: UInt16 = 0
 
     /// To be called when styles or fonts get other numbers.
     mutating func forget() {
         if isEmpty { return }
-        for i in single.indices { single[i].scalar = .max }
+        round &+= 1
+        if round == 0 { for i in single.indices { single[i].scalar = .max } }
         others.removeAll(keepingCapacity: true)
         isEmpty = true
     }
@@ -117,7 +161,7 @@ struct FontAnswers: Sendable {
         if range.count == 1 {
             if single.isEmpty { return nil }
             let c = scalars[range.lowerBound], a = single[Int(c & 1023)]
-            return a.scalar == c && a.script == script && a.style == style ? Int(a.font) : nil
+            return a.scalar == c && a.round == round && a.script == script && a.style == style ? Int(a.font) : nil
         }
         return range.count <= 4 ? others[Self.key(scalars, range, script, style)] : nil
     }
@@ -128,7 +172,7 @@ struct FontAnswers: Sendable {
         else {
             if single.isEmpty { single = [Answer](repeating: Answer(), count: 1024) }
             let c = scalars[range.lowerBound]
-            single[Int(c & 1023)] = Answer(scalar: c, script: script, style: small, font: Int16(truncatingIfNeeded: font))
+            single[Int(c & 1023)] = Answer(scalar: c, script: script, style: small, font: Int16(truncatingIfNeeded: font), round: round)
         }
     }
 }

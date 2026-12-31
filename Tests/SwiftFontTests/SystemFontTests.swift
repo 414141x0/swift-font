@@ -66,18 +66,21 @@ struct SystemFontTests {
         func same(_ a: String, _ b: String) -> Bool { FamilyName(a) == FamilyName(b) }
         func search(_ name: String) -> Int? { library.fonts.firstIndex { $0.isDrawable && (same($0.postScriptName, name) || same($0.fullName, name)) } }
         for f in library.fonts.prefix(300) where !f.postScriptName.isEmpty && !f.fullName.isEmpty {
-            #expect(library.index(named: f.postScriptName) == search(f.postScriptName))
-            #expect(library.index(named: f.fullName.uppercased()) == search(f.fullName))
+            #expect(library.named(f.postScriptName)?.index == search(f.postScriptName))
+            // The name of a family alone means its regular, which `match` finds. A font with instances needn't be that by itself.
+            let isFamily = !f.instances.isEmpty && same(f.fullName, f.family)
+            #expect(library.named(f.fullName.uppercased())?.index == (isFamily ? nil : search(f.fullName)), "\(f.fullName)")
+            if isFamily { let m = library.match(family: f.fullName); #expect(m.map { library.fonts[$0.index].family } == f.family, "\(f.fullName)") }
         }
-        #expect(library.index(named: "No Such Font") == nil && library.index(named: "") == nil)
+        #expect(library.named("No Such Font")?.index == nil && library.named("")?.index == nil)
         // The same font twice: the first counts until it is gone.
-        let first = try #require(library.index(named: "Helvetica")), second = library.add(library.fonts[first])
-        #expect(library.index(named: "helvetica") == first)
+        let first = try #require(library.named("Helvetica")?.index), second = library.add(library.fonts[first])
+        #expect(library.named("helvetica")?.index == first)
         library.remove(first)
-        #expect(library.index(named: "Helvetica") == second && search("Helvetica") == second)
+        #expect(library.named("Helvetica")?.index == second && search("Helvetica") == second)
         library.remove(second)
-        #expect(library.index(named: "Helvetica") == nil)
-        #expect(library.index(named: "Georgia") == search("Georgia"))
+        #expect(library.named("Helvetica")?.index == nil)
+        #expect(library.named("Georgia")?.index == search("Georgia"))
     }
 
     @Test("Families that aren't there are replaced")
@@ -220,7 +223,7 @@ struct SystemFontTests {
     func `pictures of emoji stay on the disk`() throws {
         let path = "/System/Library/Fonts/Apple Color Emoji.ttc"
         let part = try #require(FontFace(path: path)), all = try FontFace(data: Array(Data(contentsOf: URL(fileURLWithPath: path))))
-        #expect(part.data.count < 20 << 20 && part.pictures != nil)
+        #expect(part.data.count < 20 << 20 && part.outside != nil)
         #expect(part.tables.map(\.tag) == all.tables.map(\.tag))
         for t in all.tables where t.tag != .sbix { #expect((part.range(of: t.tag).map { part.part($0) } ?? []) == Array(all.data[t.range])) }
         let a = try #require(BitmapStrikes(part)), b = try #require(BitmapStrikes(all))

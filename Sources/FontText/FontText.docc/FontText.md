@@ -35,6 +35,7 @@ Sizes are in points, y points up, and offsets into text are in UTF-8.
 ### Layout
 
 - ``Line``
+- ``LineMaker``
 - ``GlyphRun``
 - ``Typesetter``
 - ``Framesetter``

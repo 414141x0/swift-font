@@ -18,8 +18,8 @@ package struct HierarchicalGlyphs: Sendable {
         fileprivate var budget = 0
     }
 
-    /// Nothing at or past this is read.
-    let end: Int
+    /// Where the table is if it wasn't loaded with the font. Then only the parts of the glyph at hand are read.
+    private let outside: OutsideTable?
     private let tableEnd: Int
     private let index: Int
     private let partCount: Int
@@ -27,12 +27,16 @@ package struct HierarchicalGlyphs: Sendable {
     private let mapping: Int
     private let mappingCount: Int
 
-    package init?(_ b: borrowing FontBytes, _ table: Range<Int>, mapping map: Range<Int>) {
-        guard table.count >= 24, b.u16(table.lowerBound) == 0x0300 else { return nil }
+    package init?(_ b: borrowing FontBytes, _ table: Range<Int>, mapping map: Range<Int>, outside: OutsideTable? = nil) {
+        guard table.count >= 24 else { return nil }
+        let isOutside = outside?.range == table, head = isOutside ? outside?.part(table.lowerBound..<table.lowerBound &+ 24) ?? [] : []
+        /// The number that is `i` bytes into the table.
+        func value(_ i: Int) -> Int { isOutside ? FontBytes(head.span.bytes).littleU32(i) : b.littleU32(table.lowerBound &+ i) }
+        guard value(0) & 0xFFFF == 0x0003 else { return nil }
+        self.outside = isOutside ? outside : nil
         tableEnd = table.upperBound
-        end = max(table.upperBound, map.upperBound)
-        index = table.lowerBound &+ b.littleU32(table.lowerBound &+ 12)
-        partCount = b.fit(b.littleU32(table.lowerBound &+ 8), index, 4)
+        index = table.lowerBound &+ value(12)
+        partCount = min(value(8), (tableEnd &- index) / 4 &- 1)
         guard partCount > 0 else { return nil }
         let at = map.isEmpty || b.littleU16(map.lowerBound) != 1 ? 0 : map.lowerBound &+ b.littleU32(map.lowerBound &+ 4)
         mapping = at &+ 4
@@ -50,15 +54,29 @@ package struct HierarchicalGlyphs: Sendable {
     }
 
     package func bytes(of part: Int, _ b: borrowing FontBytes) -> Range<Int>? {
-        let from = index &+ b.littleU32(index &+ part &* 4), to = index &+ b.littleU32(index &+ part &* 4 &+ 4)
+        let at = index &+ part &* 4, from: Int, to: Int
+        if let outside {
+            guard let pair = outside.part(at..<at &+ 8) else { return nil }
+            from = index &+ FontBytes(pair.span.bytes).littleU32(0); to = index &+ FontBytes(pair.span.bytes).littleU32(4)
+        } else { from = index &+ b.littleU32(at); to = index &+ b.littleU32(at &+ 4) }
         return from <= to && to <= tableEnd ? from..<to : nil
     }
 
-    private func part(_ i: Int, _ b: borrowing FontBytes) -> Range<Int>? { number(of: i, b).flatMap { bytes(of: $0, b) } }
+    /// Finds a part, wherever it is, and passes on the bytes it is in and where in them.
+    private func withPart(_ i: Int, _ b: borrowing FontBytes, _ body: (borrowing FontBytes, Range<Int>) -> Bool) -> Bool {
+        guard let r = number(of: i, b).flatMap({ bytes(of: $0, b) }) else { return false }
+        guard let outside else { return body(b, r) }
+        guard let part = outside.part(r) else { return false }
+        return body(FontBytes(part.span.bytes), 0..<part.count)
+    }
 
     /// Draws a glyph. Returns `false`, having drawn nothing or only some of it, if the data makes no sense.
-    func draw<S: OutlineSink>(_ glyph: Int, _ b: borrowing FontBytes, coordinates: [F2Dot14], _ w: inout Workspace, into sink: inout S) -> Bool {
-        guard let whole = part(glyph, b) else { return false }
+    func draw<S: OutlineSink>(_ glyph: Int, _ file: borrowing FontBytes, coordinates: [F2Dot14], _ w: inout Workspace, into sink: inout S) -> Bool {
+        withPart(glyph, file) { b, whole in begin(whole, b, file, coordinates, &w, into: &sink) }
+    }
+    private func begin<S: OutlineSink>(
+        _ whole: Range<Int>, _ b: borrowing FontBytes, _ file: borrowing FontBytes, _ coordinates: [F2Dot14], _ w: inout Workspace, into sink: inout S
+    ) -> Bool {
         let isComposite = b.littleU16(whole.lowerBound) & 1 != 0
         let own = b.littleU16(whole.lowerBound &+ 2)
         let axes = isComposite ? max(own, b.littleU16(whole.lowerBound &+ 8)) : own, parts = isComposite ? max(1, b.littleU16(whole.lowerBound &+ 6)) : 1
@@ -68,12 +86,12 @@ package struct HierarchicalGlyphs: Sendable {
         w.transforms.removeAll(keepingCapacity: true)
         w.transforms.append(contentsOf: repeatElement(.identity, count: parts))
         w.budget = 1 << 20
-        return draw(whole, b, axis: 0, node: 0, depth: 0, &w, into: &sink)
+        return draw(whole, b, file, axis: 0, node: 0, depth: 0, &w, into: &sink)
     }
 
     /// `axis` is where the part's axes are in the workspace, `node` where its transform is. Those of everything below it follow.
     private func draw<S: OutlineSink>(
-        _ part: Range<Int>, _ b: borrowing FontBytes, axis: Int, node: Int, depth: Int, _ w: inout Workspace, into sink: inout S
+        _ part: Range<Int>, _ b: borrowing FontBytes, _ file: borrowing FontBytes, axis: Int, node: Int, depth: Int, _ w: inout Workspace, into sink: inout S
     ) -> Bool {
         let at = part.lowerBound, axisCount = b.littleU16(at &+ 2)
         w.budget &-= 16 &+ axisCount
@@ -88,9 +106,10 @@ package struct HierarchicalGlyphs: Sendable {
         let list = offset(0), own = w.transforms[node]
         for i in 0..<b.fit(b.littleU16(at &+ 4), list, 8) {
             let p = list &+ i &* 8, child = node &+ 1 &+ b.littleU16(p &+ 4)
-            guard let next = self.part(b.littleU32(p), b), child < w.transforms.count else { return false }
+            guard child < w.transforms.count else { return false }
             w.transforms[child] = own.concatenated(w.transforms[child])
-            guard draw(next, b, axis: axis &+ axisCount &+ b.littleU16(p &+ 6), node: child, depth: depth &+ 1, &w, into: &sink) else { return false }
+            let first = axis &+ axisCount &+ b.littleU16(p &+ 6)
+            guard withPart(b.littleU32(p), file, { draw($1, $0, file, axis: first, node: child, depth: depth &+ 1, &w, into: &sink) }) else { return false }
         }
         return true
     }

@@ -117,7 +117,8 @@ public enum TextSegmentation {
     package static func plainBoundaries(_ s: Span<UInt32>, _ kinds: TextBoundary, _ out: inout [TextBoundary], lineStarts: inout [Int32]) {
         let n = s.count
         lineStarts.removeAll(keepingCapacity: true)
-        out = Array(repeating: kinds.contains(.grapheme) ? .grapheme : [], count: n &+ 1)
+        out.removeAll(keepingCapacity: true)
+        out.append(contentsOf: repeatElement(kinds.contains(.grapheme) ? .grapheme : [], count: n &+ 1))
         guard n > 0 else { return }
         var out = out.mutableSpan
         if kinds.contains(.grapheme) { for i in 1..<n where s[i] == 10 && s[i &- 1] == 13 { out[i] = [] } }

@@ -102,7 +102,7 @@ public struct GlyphOutlines: Sendable {
             hasTrueTypeOutlines = face.hasTable(.glyf) && !loca.isEmpty
             cff = hasTrueTypeOutlines ? nil : !two.isEmpty ? CFFOutlines(b, two, isCFF2: true, coordinates: self.coordinates)
                 : !one.isEmpty ? CFFOutlines(b, one, isCFF2: false, coordinates: []) : nil
-            hierarchy = hasTrueTypeOutlines || cff != nil ? nil : HierarchicalGlyphs(b, range(.hvgl), mapping: range(.hvpm))
+            hierarchy = hasTrueTypeOutlines || cff != nil ? nil : HierarchicalGlyphs(b, range(.hvgl), mapping: range(.hvpm), outside: face.outside)
         }
     }
     private let storage: Storage
@@ -203,7 +203,7 @@ public struct GlyphOutliner: ~Copyable {
         if let hierarchy = source.hierarchy {
             points.removeAll(keepingCapacity: true)
             let data = source.face.data
-            return hierarchy.draw(Int(glyph), FontBytes(data.span.bytes, end: hierarchy.end), coordinates: source.coordinates, &workspace, into: &sink)
+            return hierarchy.draw(Int(glyph), FontBytes(data.span.bytes), coordinates: source.coordinates, &workspace, into: &sink)
         }
         if let cff = source.cff {
             points.removeAll(keepingCapacity: true)

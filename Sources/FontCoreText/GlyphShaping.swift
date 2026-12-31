@@ -8,7 +8,11 @@ import FontText
 import FontUnicode
 import Sync
 
-private let buffers = PerCore<ShapeBuffer> { ShapeBuffer() }
+/// What shaping needs room for, kept from one text to the next.
+private struct Desk: ~Copyable {
+    var buffer = ShapeBuffer(), characters: [UInt32] = [], out: [PlacedGlyph] = []
+}
+private let desks = PerCore<Desk> { Desk() }
 
 /// Applies the font's rules to glyphs that belong to the characters `chars`, one for each UTF-16 unit, all in one direction.
 ///
@@ -21,10 +25,16 @@ private let buffers = PerCore<ShapeBuffer> { ShapeBuffer() }
 @discardableResult
 public func CTFontShapeGlyphs(_ font: CTFont, _ glyphs: inout [CGGlyph], _ advances: inout [CGSize], _ origins: inout [CGPoint], _ indexes: inout [CFIndex], _ chars: [UniChar],
                               _ count: CFIndex, _ options: CTFontShapeOptions, _ language: String?, _ handler: ((CFRange) -> Void)? = nil) -> CGSize {
-    let count = min(max(0, count), chars.count, glyphs.count, advances.count), f = font.font, shaping = f.face.shaping, isBackward = options.contains(.rightToLeft)
+    let count = min(max(0, count), chars.count, glyphs.count, advances.count), f = font.font
     if count == 0 { return .zero }
-    var characters: [UInt32] = [], i = 0
-    characters.reserveCapacity(count)
+    desks.withFirstFree { shape(f, f.face.shaping, &glyphs, &advances, &origins, &indexes, chars, count, options, language, handler, &$0.buffer, &$0.characters, &$0.out) }
+    return .zero
+}
+private func shape(_ f: Font, _ shaping: borrowing ShapingFont, _ glyphs: inout [CGGlyph], _ advances: inout [CGSize], _ origins: inout [CGPoint], _ indexes: inout [CFIndex], _ chars: [UniChar],
+                   _ count: Int, _ options: CTFontShapeOptions, _ language: String?, _ handler: ((CFRange) -> Void)?, _ buffer: inout ShapeBuffer, _ characters: inout [UInt32], _ out: inout [PlacedGlyph]) {
+    let isBackward = options.contains(.rightToLeft)
+    var i = 0
+    characters.removeAll(keepingCapacity: true); out.removeAll(keepingCapacity: true)
     // Where each character starts, as soon as there is one that takes two units.
     var places: [Int] = []
     while i < count {
@@ -38,39 +48,35 @@ public func CTFontShapeGlyphs(_ font: CTFont, _ glyphs: inout [CGGlyph], _ advan
 
     var features = f.features
     if !options.contains(.withKerning) { features += [FontFeature(.kern, 0), FontFeature(.vkrn, 0)] }
-    var out: [PlacedGlyph] = []
-    out.reserveCapacity(count)
     let runs = ScriptItemizer.runs(in: characters.span), k = f.size / Float(f.unitsPerEm)
-    buffers.withFirstFree { buffer in
-        for r in runs.indices {
-            let run = runs[isBackward ? runs.count - 1 - r : r]
-            buffer.clear()
-            buffer.clusterLevel = .characters
-            buffer.options = options.contains(.withClusterComposition) ? .removeDefaultIgnorables : [.doNotCompose, .preserveDefaultIgnorables]
-            shaping.face.withCharacterMap { map in
-                for i in run.range {
-                    let at = place(i), g = UInt32(glyphs[at]), cluster = UInt32(truncatingIfNeeded: at)
-                    if g == 0 || g == map.glyph(characters[i]) { buffer.add(scalar: characters[i], cluster: cluster) }
-                    else { buffer.add(scalar: characters[i], cluster: cluster, glyph: GlyphID(rawValue: g)) }
-                }
+    for r in runs.indices {
+        let run = runs[isBackward ? runs.count - 1 - r : r]
+        buffer.clear()
+        buffer.clusterLevel = .characters
+        buffer.options = options.contains(.withClusterComposition) ? .removeDefaultIgnorables : [.doNotCompose, .preserveDefaultIgnorables]
+        shaping.face.withCharacterMap { map in
+            for i in run.range {
+                let at = place(i), g = UInt32(glyphs[at]), cluster = UInt32(truncatingIfNeeded: at)
+                if g == 0 || g == map.glyph(characters[i]) { buffer.add(scalar: characters[i], cluster: cluster) }
+                else { buffer.add(scalar: characters[i], cluster: cluster, glyph: GlyphID(rawValue: g)) }
             }
-            if runs.count > 1 {
-                // Letters join over the borders of runs.
-                let before = Array(characters[max(0, run.range.lowerBound - 5)..<run.range.lowerBound].reversed()), after = Array(characters[run.range.upperBound...].prefix(5))
-                buffer.setContext(before: before.span, after: after.span)
-            }
-            buffer.direction = isBackward ? .rightToLeft : .leftToRight; buffer.script = run.script; buffer.language = language.map { LanguageTag($0) } ?? .none
-            buffer.shape(with: shaping, features: features)
-            let infos = buffer.infos, positions = buffer.positions, first = out.count
-            for i in infos.indices {
-                let p = positions[i]
-                out.append(PlacedGlyph(glyph: infos[i].glyphID, index: Int(infos[i].cluster), advance: CGSize(width: CGFloat(Float(p.xAdvance) * k), height: CGFloat(Float(p.yAdvance) * k)),
-                                       origin: CGPoint(x: CGFloat(Float(p.xOffset) * k), y: CGFloat(Float(p.yOffset) * k))))
-            }
-            spreadKerning(&out, from: first, f)
-            for i in first..<out.count where out[i].glyph.rawValue == UInt32(glyphs[out[i].index]) {
-                out[i].advance.width += advances[out[i].index].width - CGFloat(Float(shaping.horizontalAdvance(of: out[i].glyph.rawValue)) * k * f.matrix.xx)
-            }
+        }
+        if runs.count > 1 {
+            // Letters join over the borders of runs.
+            let before = Array(characters[max(0, run.range.lowerBound - 5)..<run.range.lowerBound].reversed()), after = Array(characters[run.range.upperBound...].prefix(5))
+            buffer.setContext(before: before.span, after: after.span)
+        }
+        buffer.direction = isBackward ? .rightToLeft : .leftToRight; buffer.script = run.script; buffer.language = language.map { LanguageTag($0) } ?? .none
+        buffer.shape(with: shaping, features: features)
+        let infos = buffer.infos, positions = buffer.positions, first = out.count
+        for i in infos.indices {
+            let p = positions[i]
+            out.append(PlacedGlyph(glyph: infos[i].glyphID, index: Int(infos[i].cluster), advance: CGSize(width: CGFloat(Float(p.xAdvance) * k), height: CGFloat(Float(p.yAdvance) * k)),
+                                   origin: CGPoint(x: CGFloat(Float(p.xOffset) * k), y: CGFloat(Float(p.yOffset) * k))))
+        }
+        spreadKerning(&out, from: first, f)
+        for i in first..<out.count where out[i].glyph.rawValue == UInt32(glyphs[out[i].index]) {
+            out[i].advance.width += advances[out[i].index].width - CGFloat(Float(shaping.horizontalAdvance(of: out[i].glyph.rawValue)) * k * f.matrix.xx)
         }
     }
 
@@ -89,7 +95,6 @@ public func CTFontShapeGlyphs(_ font: CTFont, _ glyphs: inout [CGGlyph], _ advan
         if out.count == old { for i in 0..<old { a[i] = new(out[i]) } } else { a.replaceSubrange(..<old, with: out.map(new)) }
     }
     replace(&glyphs) { CGGlyph(truncatingIfNeeded: $0.glyph.rawValue) }; replace(&advances) { $0.advance }; replace(&origins) { $0.origin }; replace(&indexes) { $0.index }
-    return .zero
 }
 
 /// Characters without a glyph follow the one before them in the text, which they have become a part of.

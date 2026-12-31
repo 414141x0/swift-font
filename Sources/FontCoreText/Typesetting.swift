@@ -167,18 +167,10 @@ public func CTRunDraw(_ run: CTRun, _ context: CGContext, _ range: CFRange) {
 // MARK: - Lines
 
 /// They know the words of the last lines. A thread alone always gets the same one, others at the same time have their own.
-private let shapers = PerCore<TextShaper> { TextShaper() }
+private let makers = PerCore<LineMaker> { LineMaker() }
 public func CTLineCreateWithAttributedString(_ string: CFAttributedString) -> CTLine {
-    let s = Source(string), text = s.text
-    let line = shapers.withFirstFree { shaper in
-        var own = TextShaper()
-        swap(&own, &shaper)
-        var t = Typesetter(text, shaper: own)
-        let line = t.line(0..<text.count)
-        shaper = t.finish()
-        return line
-    }
-    return CTLine(line, s.positions, s.dictionaries)
+    let s = Source(string)
+    return CTLine(makers.withFirstFree { $0.line(s.text) }, s.positions, s.dictionaries)
 }
 public func CTLineCreateWithUniCharProvider(_ provide: CTUniCharProviderCallback, _ dispose: CTUniCharDisposeCallback? = nil, _ refCon: Any? = nil) -> CTLine {
     CTLineCreateWithAttributedString(CFAttributedString(from: provide, dispose, refCon))

@@ -143,6 +143,14 @@ public struct TextAttributes: Sendable {
 
     public init(_ font: Font, color: RGBA? = nil) { self.font = font; foregroundColor = color }
 
+    /// Whether text in both is laid out alike. Says no if that takes long to find out.
+    func isAlike(_ o: borrowing TextAttributes) -> Bool {
+        font.parts === o.font.parts && tag == o.tag && tracking == o.tracking && isKerned == o.isKerned && ligatures == o.ligatures && features == o.features && language == o.language
+            && wordSpacing == o.wordSpacing && baselineOffset == o.baselineOffset && superscript == o.superscript && orientation == o.orientation && gravity == o.gravity
+            && horizontalInVertical == 0 && o.horizontalInVertical == 0 && directions.isEmpty && o.directions.isEmpty && letterCase == nil && o.letterCase == nil && capitals == o.capitals
+            && insertsHyphens == o.insertsHyphens && isUnbreakable == o.isUnbreakable && unit == nil && o.unit == nil && glyph == o.glyph && ruby == nil && o.ruby == nil && delegate == nil && o.delegate == nil
+    }
+
     /// The size that text is drawn at, and how far it is raised.
     var placement: (size: Float, offset: Float) {
         if superscript == 0 { return (font.size, baselineOffset) }
@@ -161,7 +169,8 @@ public struct TextAttributes: Sendable {
         if ligatures == .none { all.append(FontFeature(.liga, 0)); all.append(FontFeature(.clig, 0)) }
         if ligatures == .all { all.append(FontFeature(Tag("dlig"))) }
         if !isKerned { all.append(FontFeature(.kern, 0)) }
-        var s = TextStyle(font.cascade, size: size, features: all + font.features + features, language: language, letterSpacing: tracking,
+        if all.isEmpty, font.features.isEmpty { all = features } else { all += font.features; all += features }
+        var s = TextStyle(font.cascade, size: size, features: all, language: language, letterSpacing: tracking,
                           wordSpacing: wordSpacing, baselineOffset: offset, tag: tag)
         s.glyph = glyph
         s.directions = directions
@@ -181,14 +190,14 @@ public struct TextAttributes: Sendable {
 public struct AttributedText: Sendable {
     public private(set) var utf8: [UInt8] = []
     /// Where attributes change.
-    private var starts: [Int] = []
+    private var starts = Self.onlyStart
     private var values: [TextAttributes] = []
-    private var paragraphStarts: [Int] = [0]
+    private var paragraphStarts = Self.onlyStart
+    private static let onlyStart = [0]
     private var paragraphValues: [ParagraphStyle]
 
     public init(_ text: String = "", _ attributes: TextAttributes, paragraph: ParagraphStyle = ParagraphStyle()) {
-        paragraphValues = [paragraph]
-        starts = [0]; values = [attributes]
+        paragraphValues = [paragraph]; values = [attributes]
         utf8 = Array(text.utf8)
     }
 
@@ -234,6 +243,10 @@ public struct AttributedText: Sendable {
     }
 
     func attributeIndex(at offset: Int) -> Int { Self.index(starts, offset) }
+    func font(at offset: Int) -> Font { values[Self.index(starts, offset)].font }
+    /// How it looks, if that is the same everywhere.
+    var onlyLook: (attributes: [TextAttributes], paragraph: ParagraphStyle)? { values.count == 1 && paragraphValues.count == 1 ? (values, paragraphValues[0]) : nil }
+    var hasLists: Bool { paragraphValues.contains { $0.list != nil } }
     /// The attributes at a byte offset, and how far they reach.
     public func attributes(at offset: Int) -> (attributes: TextAttributes, range: Range<Int>) {
         let i = Self.index(starts, offset)
@@ -278,7 +291,7 @@ public struct AttributedText: Sendable {
     /// What layout needs to know, and the attributes that its tags stand for.
     func styled(vertical: Bool = false) -> (text: StyledText, attributes: [TextAttributes], rubies: [(range: Range<Int>, tag: Int)]) {
         var rubies: [(range: Range<Int>, tag: Int)] = []
-        var text = StyledText(utf8: utf8, values[0].style(0), paragraph: paragraphValues[0])
+        var text: StyledText?
         for i in values.indices {
             let range = starts[i]..<(i &+ 1 < starts.count ? starts[i &+ 1] : count)
             var style = values[i].style(i)
@@ -289,12 +302,13 @@ public struct AttributedText: Sendable {
                 style.isHorizontalInVertical = n <= values[i].horizontalInVertical
             }
             if let d = values[i].delegate { style.box = d.box }
-            text.restyle(range) { $0 = style }
+            // The first is for all of the text, until others come.
+            if i == 0 { text = StyledText(utf8: utf8, style, paragraphs: paragraphValues) } else { text?.restyle(range) { $0 = style } }
             if values[i].ruby != nil, !range.isEmpty { rubies.append((range, i)) }
         }
-        for i in paragraphValues.indices {
-            text.restyleParagraphs(paragraphStarts[i]..<(i &+ 1 < paragraphStarts.count ? paragraphStarts[i &+ 1] : count)) { $0 = paragraphValues[i] }
+        for i in 1..<max(1, paragraphValues.count) {
+            text?.restyleParagraphs(paragraphStarts[i]..<(i &+ 1 < paragraphStarts.count ? paragraphStarts[i &+ 1] : count)) { $0 = paragraphValues[i] }
         }
-        return (text, values, rubies)
+        return (text!, values, rubies)
     }
 }

@@ -156,7 +156,7 @@ public func CTFontCopyDefaultCascadeListForLanguages(_ font: CTFont, _ languageP
     let languages = languagePrefList.map { $0.map { LanguageTag($0) } } ?? SystemUser.languages
     var seen: Set<Int> = []
     return SystemFonts.shared.fonts(covering: languages, font.font.descriptor.query).fonts.filter { seen.insert($0.index).inserted }.map {
-        CTFontDescriptor(FontDescriptor(name: SystemFonts.shared.library.fonts[$0.index].postScriptName))
+        CTFontDescriptor(FontDescriptor(name: SystemFonts.shared.library.postScriptName(of: $0)))
     }
 }
 
@@ -281,7 +281,18 @@ public func CTFontGetOpticalBoundsForGlyphs(_ font: CTFont, _ glyphs: [CGGlyph],
 @discardableResult
 public func CTFontGetAdvancesForGlyphs(_ font: CTFont, _ orientation: CTFontOrientation, _ glyphs: [CGGlyph], _ advances: inout [CGSize], _ count: CFIndex) -> Double {
     var sum = 0.0
-    for (i, a) in font.font.advances(of: ids(glyphs, count), vertical: orientation == .vertical).enumerated() {
+    if orientation != .vertical {
+        let f = font.font, n = min(max(0, count), glyphs.count), k = f.size / Float(f.unitsPerEm) * f.matrix.xx
+        while advances.count < n { advances.append(.zero) }
+        var out = advances.mutableSpan
+        f.face.shaping.horizontalAdvances(of: glyphs.span.extracting(first: n)) { i, a in
+            let a = Double(Float(a) * k)
+            out[i] = CGSize(width: a, height: 0)
+            sum += a
+        }
+        return sum
+    }
+    for (i, a) in font.font.advances(of: ids(glyphs, count), vertical: true).enumerated() {
         let s = CGSize(width: CGFloat(a), height: 0)
         if i < advances.count { advances[i] = s } else { advances.append(s) }
         sum += Double(a)

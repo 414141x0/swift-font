@@ -48,6 +48,12 @@ extension Font {
 /// Files, for those who only have a path.
 package enum SystemFile {
     package static func contents(of path: String) -> [UInt8]? { FileManager.default.contents(atPath: path).map { Array($0) } }
+    /// All fonts of a file. What they needn't have in memory stays in the file.
+    package static func fonts(in path: String) -> [Font] {
+        if let n = PartialFile(path)?.faces.count { return (0..<n).compactMap { try? Font(path: path, index: $0) } }
+        guard let data = contents(of: path) else { return [] }
+        return (0..<min(FontFace.count(in: data.span), 1024)).compactMap { try? Font(data: data, index: $0) }
+    }
     package static func exists(_ path: String) -> Bool {
         (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular
     }

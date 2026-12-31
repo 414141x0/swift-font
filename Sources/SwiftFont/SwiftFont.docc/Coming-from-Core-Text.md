@@ -48,9 +48,8 @@ Also there are the functions that aren't in Apple's headers but that WebKit is b
 
 Arrays take the place of pointers, and grow by themselves: the handler of `CTFontShapeGlyphs` only hears where glyphs were added or removed. These things are different on purpose or because a font is missing:
 
-- A variable font has one PostScript name, not one for each weight.
 - Apple's emoji are as large as the font's size says. Core Text draws them larger below 26 points.
-- Fonts that Apple keeps outside its font folders, such as PingFang, aren't found. Hiragino Sans GB takes its place.
+- Fonts that the system only loads from the net when they are asked for, such as STHeiti, aren't found. PingFang is, though Apple keeps it outside its font folders.
 - The language for composition of a paragraph style is kept but has no effect, nor have a font's palettes and tracks in descriptors.
 
 After fonts were installed or removed, call `CTFontManagerEnableAllUserFonts` or `SystemFonts.shared.refresh()`. A `CTFont` leads to the font it is made of with its property `font`.

@@ -22,6 +22,7 @@ and go only as deep as you have to:
 | To | use |
 |---|---|
 | show one line, in any mix of scripts | `Line` |
+| show many single lines, such as labels | `LineMaker` |
 | lay out paragraphs | `TextLayout`, or `Framesetter` for text in shapes |
 | let people edit text | `TextEditor` |
 | draw text | `Bitmap.draw`, `TextPainter`, or `TextRenderer` on the GPU |

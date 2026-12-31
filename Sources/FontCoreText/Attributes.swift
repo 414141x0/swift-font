@@ -49,24 +49,26 @@ struct Source {
 
     init(_ s: CFAttributedString) {
         positions = Positions(s.string)
+        guard s.runs.count > 1 else {
+            // Most texts look the same from start to end.
+            let all = s.runs.first?.attributes ?? [:], (look, paragraph) = Self.attributes(all, tag: 0)
+            text = AttributedText(s.string, look, paragraph: paragraph.style)
+            dictionaries = [all]
+            return
+        }
         text = AttributedText("", TextAttributes(defaultFont.font))
-        var paragraphs: [(Range<Int>, CTParagraphStyle?)] = []
+        var paragraphs: [(Range<Int>, CTParagraphStyle)] = []
         let bytes = Array(s.string.utf8)
         var at = 0
         for run in s.runs {
             let range = at..<positions.byte(run.end)
             at = range.upperBound
-            var a = Self.attributes(run.attributes)
-            a.tag = dictionaries.count
+            let (look, paragraph) = Self.attributes(run.attributes, tag: dictionaries.count)
             dictionaries.append(run.attributes)
-            text.append(String(decoding: bytes[range], as: UTF8.self), a)
-            paragraphs.append((range, run.attributes[kCTParagraphStyleAttributeName] as? CTParagraphStyle))
+            text.append(String(decoding: bytes[range], as: UTF8.self), look)
+            paragraphs.append((range, paragraph))
         }
-        for (range, style) in paragraphs {
-            let style = (style ?? .standard).style
-            text.updateParagraphs(range) { $0 = style }
-        }
-        if dictionaries.isEmpty { dictionaries = [[:]] }
+        for (range, style) in paragraphs { text.updateParagraphs(range) { $0 = style.style } }
     }
 
     static func color(_ v: Any?) -> RGBA? {
@@ -74,34 +76,60 @@ struct Source {
         return RGBA(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3]))
     }
 
-    static func attributes(_ d: [String: Any]) -> TextAttributes {
-        var a = TextAttributes((d[kCTFontAttributeName] as? CTFont ?? defaultFont).font)
-        a.foregroundColor = color(d[kCTForegroundColorAttributeName])
-        if number(d[kCTForegroundColorFromContextAttributeName]) ?? 0 != 0 { a.foregroundColor = contextColor }
-        a.backgroundColor = color(d[kCTBackgroundColorAttributeName])
-        if let k = number(d[kCTKernAttributeName]) { a.tracking = Float(k); a.isKerned = k != 0 }
-        if let t = number(d[kCTTrackingAttributeName]) { a.tracking = Float(t) }
-        if let l = number(d[kCTLigatureAttributeName]) { a.ligatures = l == 0 ? .none : l == 1 ? .standard : .all }
-        a.strokeWidth = Float(number(d[kCTStrokeWidthAttributeName]) ?? 0)
-        a.strokeColor = color(d[kCTStrokeColorAttributeName])
-        if let u = number(d[kCTUnderlineStyleAttributeName]), u != 0 { a.underline = underline(Int(u)) }
-        a.underlineColor = color(d[kCTUnderlineColorAttributeName])
+    /// What attributes can be about. Texts have few of them, so it is quicker to ask what each one is than to look for all that there could be.
+    private enum Kind {
+        case font, color, contextColor, background, kern, tracking, ligature, strokeWidth, strokeColor, underline, underlineColor, strikethrough, strikethroughColor, superscript, baseline
+        case verticalForms, horizontalInVertical, language, directions, glyph, ruby, delegate, paragraph
+    }
+    private static let kinds: [String: Kind] = [
+        kCTFontAttributeName: .font, kCTForegroundColorAttributeName: .color, kCTForegroundColorFromContextAttributeName: .contextColor, kCTBackgroundColorAttributeName: .background,
+        kCTKernAttributeName: .kern, kCTTrackingAttributeName: .tracking, kCTLigatureAttributeName: .ligature, kCTStrokeWidthAttributeName: .strokeWidth, kCTStrokeColorAttributeName: .strokeColor,
+        kCTUnderlineStyleAttributeName: .underline, kCTUnderlineColorAttributeName: .underlineColor,
         // AppKit's and UIKit's names for what Core Text leaves to them.
-        if let u = number(d["NSStrikethrough"]), u != 0 { a.strikethrough = underline(Int(u)) }
-        a.strikethroughColor = color(d["NSStrikethroughColor"])
-        // Only for fonts that have such glyphs; others stay as they are.
-        if let s = number(d[kCTSuperscriptAttributeName]), s != 0 { a.features.append(FontFeature(Tag(ascii: s > 0 ? "sups" : "subs"))) }
-        a.baselineOffset = Float(number(d[kCTBaselineOffsetAttributeName]) ?? 0)
-        a.orientation = number(d[kCTVerticalFormsAttributeName]) ?? 0 != 0 ? .mixed : .sideways
-        a.horizontalInVertical = Int(number(d[kCTHorizontalInVerticalFormsAttributeName]) ?? 0)
-        if let l = d[kCTLanguageAttributeName] as? String { a.language = LanguageTag(l) }
-        if let w = d[kCTWritingDirectionAttributeName] as? [Any] {
-            a.directions = w.compactMap { number($0) }.map { switch Int($0) & 3 { case 0: .leftToRight; case 1: .rightToLeft; case 2: .leftToRightOverride; default: .rightToLeftOverride } }
+        "NSStrikethrough": .strikethrough, "NSStrikethroughColor": .strikethroughColor,
+        kCTSuperscriptAttributeName: .superscript, kCTBaselineOffsetAttributeName: .baseline, kCTVerticalFormsAttributeName: .verticalForms, kCTHorizontalInVerticalFormsAttributeName: .horizontalInVertical,
+        kCTLanguageAttributeName: .language, kCTWritingDirectionAttributeName: .directions, kCTGlyphInfoAttributeName: .glyph, kCTRubyAnnotationAttributeName: .ruby, kCTRunDelegateAttributeName: .delegate,
+        kCTParagraphStyleAttributeName: .paragraph,
+    ]
+
+    private static func attributes(_ all: [String: Any], tag: Int) -> (TextAttributes, CTParagraphStyle) {
+        var a = TextAttributes((all[kCTFontAttributeName] as? CTFont ?? defaultFont).font), paragraph = CTParagraphStyle.standard, isContextColor = false, tracking: Float?
+        a.orientation = .sideways
+        a.tag = tag
+        for (name, v) in all {
+            guard let kind = kinds[name] else { continue }
+            switch kind {
+            case .font: break
+            case .color: a.foregroundColor = color(v)
+            case .contextColor: isContextColor = number(v) ?? 0 != 0
+            case .background: a.backgroundColor = color(v)
+            case .kern: if let k = number(v) { a.tracking = Float(k); a.isKerned = k != 0 }
+            case .tracking: tracking = number(v).map { Float($0) }
+            case .ligature: if let l = number(v) { a.ligatures = l == 0 ? .none : l == 1 ? .standard : .all }
+            case .strokeWidth: a.strokeWidth = Float(number(v) ?? 0)
+            case .strokeColor: a.strokeColor = color(v)
+            case .underline: if let u = number(v), u != 0 { a.underline = underline(Int(u)) }
+            case .underlineColor: a.underlineColor = color(v)
+            case .strikethrough: if let u = number(v), u != 0 { a.strikethrough = underline(Int(u)) }
+            case .strikethroughColor: a.strikethroughColor = color(v)
+            // Only for fonts that have such glyphs; others stay as they are.
+            case .superscript: if let s = number(v), s != 0 { a.features.append(FontFeature(Tag(ascii: s > 0 ? "sups" : "subs"))) }
+            case .baseline: a.baselineOffset = Float(number(v) ?? 0)
+            case .verticalForms: if number(v) ?? 0 != 0 { a.orientation = .mixed }
+            case .horizontalInVertical: a.horizontalInVertical = Int(number(v) ?? 0)
+            case .language: if let l = v as? String { a.language = LanguageTag(l) }
+            case .directions:
+                guard let w = v as? [Any] else { break }
+                a.directions = w.compactMap { number($0) }.map { switch Int($0) & 3 { case 0: .leftToRight; case 1: .rightToLeft; case 2: .leftToRightOverride; default: .rightToLeftOverride } }
+            case .glyph: if let g = v as? CTGlyphInfo { a.glyph = GlyphID(rawValue: UInt32(g.glyph)) }
+            case .ruby: if let r = v as? CTRubyAnnotation { a.ruby = r.ruby }
+            case .delegate: if let r = v as? CTRunDelegate { a.delegate = RunDelegate(r.box) }
+            case .paragraph: if let p = v as? CTParagraphStyle { paragraph = p }
+            }
         }
-        if let g = d[kCTGlyphInfoAttributeName] as? CTGlyphInfo { a.glyph = GlyphID(rawValue: UInt32(g.glyph)) }
-        if let r = d[kCTRubyAnnotationAttributeName] as? CTRubyAnnotation { a.ruby = r.ruby }
-        if let r = d[kCTRunDelegateAttributeName] as? CTRunDelegate { a.delegate = RunDelegate(r.box) }
-        return a
+        if let tracking { a.tracking = tracking }
+        if isContextColor { a.foregroundColor = contextColor }
+        return (a, paragraph)
     }
 
     private static func underline(_ v: Int) -> UnderlineStyle {

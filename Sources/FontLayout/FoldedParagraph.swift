@@ -74,7 +74,7 @@ public struct FoldedParagraph: Sendable {
     public var range: Range<Int> { start..<start &+ Int(bytes) }
     public var style: ParagraphStyle { looks[0].paragraphs[Int(head.paragraphStyle)] }
     public var isRightToLeft: Bool { head.isRightToLeft }
-    var places: ParagraphPlaces { looks[0].places[Int(head.paragraphStyle)] }
+    var places: ParagraphPlaces { looks[0].places(Int(head.paragraphStyle)) }
     var count: Int { Int(scalars) }
     var contentEnd: Int { Int(head.contentEnd) }
     /// The style of its first character.
@@ -85,16 +85,16 @@ public struct FoldedParagraph: Sendable {
     }
 
     /// Keeps a paragraph as it is.
-    init(_ p: Paragraph) {
+    /// - Parameter isLast: Whether nobody else will use the memory of its glyphs, which goes to the next paragraph otherwise.
+    init(_ p: consuming Paragraph, isLast: Bool = false) {
         self.init(outside: p)
+        p.extras = []
+        if !isLast { p.glyphs.cells = p.glyphs.cells.map { $0 } }
         kept = [p]
-        kept[0].extras = []
-        // The memory goes to the next paragraph.
-        kept[0].glyphs.cells = p.glyphs.cells.map { $0 }
     }
 
     /// Everything but the paragraph itself.
-    private init(outside p: Paragraph) {
+    private init(outside p: borrowing Paragraph) {
         start = p.offsets.start; bytes = Int32(truncatingIfNeeded: p.range.count); scalars = Int32(truncatingIfNeeded: p.text.count)
         head = p.head; looks = p.looks; extras = p.extras
         hasBoxes = p.items.contains { $0.kind == .box }
@@ -112,6 +112,11 @@ public struct FoldedParagraph: Sendable {
             p.offsets.start = start; p.extras = extras
         }
         return p
+    }
+    /// Lets `body` look at all of it, without a copy if it is there as it is.
+    func withWhole<Result>(_ body: (borrowing Paragraph) -> Result) -> Result {
+        if !kept.isEmpty, extras.isEmpty, kept[0].offsets.start == start { return body(kept.span[0]) }
+        return body(whole)
     }
     /// Takes it out, so that there is only one of it.
     mutating func take() -> Paragraph {

@@ -698,7 +698,7 @@ public struct TextLayout: Sendable {
     }
 
     /// The stretches of a line from left to right. `p` is the line's paragraph.
-    func fragments(of line: TextLine, _ p: Paragraph) -> [LineFragment] {
+    func fragments(of line: TextLine, _ p: borrowing Paragraph) -> [LineFragment] {
         var out = Array(fragments[line.fragments])
         if out.isEmpty {
             // As in `addLine`.

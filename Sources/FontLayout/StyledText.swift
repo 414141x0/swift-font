@@ -256,12 +256,15 @@ public struct ParagraphStyle: Equatable, Sendable {
 }
 
 /// Values that each hold from one position to the next.
+private let onlyStart = [0]
 struct Runs<Value: Sendable>: Sendable {
-    /// Sorted; the first starts at 0.
-    private(set) var starts: [Int] = [0]
+    /// Sorted; the first starts at 0. Most texts share the one that says no more than that.
+    private(set) var starts = onlyStart
     private(set) var values: [Value]
 
     init(_ v: Value) { values = [v] }
+    /// The first of some values, without a copy if there are no others.
+    init(firstOf all: [Value]) { values = all.count == 1 ? all : [all[0]] }
 
     func index(at position: Int) -> Int {
         var lo = 0, hi = starts.count
@@ -379,13 +382,16 @@ public struct StyledText: Sendable {
         hasDirections = !style.directions.isEmpty
     }
 
-    package init(utf8: [UInt8], _ style: TextStyle, paragraph: ParagraphStyle) {
+    /// All of it looks like the first of `paragraphs`.
+    package init(utf8: [UInt8], _ style: TextStyle, paragraphs all: [ParagraphStyle]) {
         self.utf8 = utf8
-        styles = Runs(style); paragraphs = Runs(paragraph)
+        styles = Runs(style); paragraphs = Runs(firstOf: all)
         hasDirections = !style.directions.isEmpty
     }
 
     public var count: Int { utf8.count }
+    /// Another text that looks the same.
+    package mutating func setText(_ new: [UInt8]) { precondition(styles.values.count == 1 && paragraphs.values.count == 1); utf8 = new }
 
     /// Adds text, looking like the text before it unless it brings its own style.
     public mutating func append(_ text: String, _ style: TextStyle? = nil) {

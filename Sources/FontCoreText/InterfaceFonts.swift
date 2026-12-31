@@ -306,7 +306,7 @@ private enum GenericFamily {
     /// What Apple's systems use for languages whose letters aren't in every font, and a letter to find another font by.
     private static let families: [(language: String, letter: Unicode.Scalar, script: Script, serif: String, sans: String)] = [
         ("ja", "あ", .hiragana, "HiraMinProN-W3", "HiraginoSans-W3"), ("ko", "한", .hangul, "AppleMyungjo", "AppleSDGothicNeo-Regular"), ("zh-HK", "漢", .han, "STSongti-TC-Regular", "PingFangHK-Regular"),
-        ("zh-Hant", "漢", .han, "STSongti-TC-Regular", "PingFangTC-Regular"), ("zh-TW", "漢", .han, "STSongti-TC-Regular", "PingFangTC-Regular"), ("zh-MO", "漢", .han, "STSongti-TC-Regular", "PingFangTC-Regular"),
+        ("zh-Hant", "漢", .han, "STSongti-TC-Regular", "PingFangTC-Regular"), ("zh-TW", "漢", .han, "STSongti-TC-Regular", "PingFangTC-Regular"), ("zh-MO", "漢", .han, "STSongti-TC-Regular", "PingFangMO-Regular"),
         ("zh", "汉", .han, "STSongti-SC-Regular", "PingFangSC-Regular"), ("ar", "ع", .arabic, "GeezaPro", "GeezaPro"), ("fa", "ع", .arabic, "GeezaPro", "GeezaPro"),
         ("ur", "ع", .arabic, "NotoNastaliqUrdu", "NotoNastaliqUrdu"), ("he", "א", .hebrew, "Times-Roman", "LucidaGrande"), ("th", "ก", .thai, "Thonburi", "Thonburi"),
         ("hi", "क", .devanagari, "ITFDevanagari-Book", "KohinoorDevanagari-Regular"),
@@ -324,12 +324,12 @@ private enum GenericFamily {
             language.isOrRefines(LanguageTag("ru")) ? "SnellRoundhand" : own?.language == "hi" ? "KohinoorDevanagari-Regular" : own?.language == "he" ? "ArialHebrew" : own?.serif ?? (generic == kCTFontCSSFamilyCursive ? "Apple-Chancery" : "Zapfino")
         default: generic == "ui-monospace" ? "" : own.map { isSerif ? $0.serif : $0.sans } ?? ""
         }
-        if library.index(named: usual) != nil { return usual }
+        if library.named(usual) != nil { return usual }
         if let own, generic != kCTFontCSSFamilyMonospace, generic != "ui-monospace" {
             let request = FallbackRequest(scalars: [own.letter.value], script: own.script, language: language, prefersColor: false)
             if let f = SystemFonts.shared.fallback(for: request, FontQuery(isSerif: isSerif)) { return Font(f, size: 12).postScriptName }
         }
-        return library.resolve(family: generic).map { library.fonts[$0.index].postScriptName }
+        return library.resolve(family: generic).map { library.postScriptName(of: $0) }
     }
 }
 
@@ -338,6 +338,6 @@ private enum GenericFamily {
 /// A font that has something to show for every character: a box, which on Apple's systems says what kind of character it is.
 public func CTFontDescriptorCreateLastResort() -> CTFontDescriptor {
     let library = SystemFonts.shared.library
-    if library.index(named: "LastResort") != nil { return CTFontDescriptor(FontDescriptor(name: "LastResort")) }
+    if library.named("LastResort") != nil { return CTFontDescriptor(FontDescriptor(name: "LastResort")) }
     return CTFontDescriptor(lastResort)
 }

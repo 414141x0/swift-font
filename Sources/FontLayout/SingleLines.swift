@@ -16,27 +16,30 @@ package enum LineMark: Sendable {
 
 /// Numbers of glyphs that are next to each other on a line, though they needn't be in the paragraph.
 package struct GlyphIndices: Sequence, Sendable {
-    private var parts: [Range<Int>]
+    /// Mostly there is only one stretch of them.
+    private var first: Range<Int>, others: [Range<Int>] = []
     package private(set) var count: Int
-    init(_ r: Range<Int>) { parts = [r]; count = r.count }
-    mutating func append(_ o: GlyphIndices) { parts += o.parts; count &+= o.count }
+    init(_ r: Range<Int>) { first = r; count = r.count }
+    mutating func append(_ o: GlyphIndices) { others.append(o.first); others += o.others; count &+= o.count }
     package var isEmpty: Bool { count == 0 }
     package subscript(_ i: Int) -> Int {
-        var i = i
-        for p in parts { if i < p.count { return p.lowerBound &+ i }; i &-= p.count }
+        if i < first.count { return first.lowerBound &+ i }
+        var i = i &- first.count
+        for p in others { if i < p.count { return p.lowerBound &+ i }; i &-= p.count }
         preconditionFailure("There is no such glyph.")
     }
     package struct Iterator: IteratorProtocol {
-        var parts: [Range<Int>], part = 0, at = 0
+        var part: Range<Int>, others: [Range<Int>], k = 0
         package mutating func next() -> Int? {
-            while part < parts.count {
-                if at < parts[part].count { defer { at &+= 1 }; return parts[part].lowerBound &+ at }
-                part &+= 1; at = 0
+            while part.isEmpty {
+                if k == others.count { return nil }
+                part = others[k]; k &+= 1
             }
-            return nil
+            defer { part = part.lowerBound &+ 1..<part.upperBound }
+            return part.lowerBound
         }
     }
-    package func makeIterator() -> Iterator { Iterator(parts: parts) }
+    package func makeIterator() -> Iterator { Iterator(part: first, others: others) }
 }
 
 /// Neighbouring glyphs of a line in one font and style.
@@ -99,6 +102,21 @@ extension TextShaper {
         var options = LayoutOptions()
         options.isVertical = vertical; options.phrases = phrases
         return paragraphs(of: text, in: range, options)
+    }
+
+    /// All of a text that is a single paragraph. `nil` if something in it ends one.
+    /// - Parameter isAlike: Whether the text before this one was made here as well and looked the same.
+    package mutating func onlyParagraph(of text: StyledText, vertical: Bool, isAlike: Bool = false) -> Paragraph? {
+        let end = Self.paragraphEnd(text.utf8.span, from: 0)
+        guard end.content == text.count, text.paragraphs.values.count == 1 else { return nil }
+        var hasOneStyle = true
+        if isAlike, fonts.count <= 64 {
+            answers.forget()
+            if looks[0].fonts.count != fonts.count { looks[0].fonts = fonts }
+        } else { hasOneStyle = prepare(text) }
+        var p = Paragraph(ScalarOffsets(start: 0, count: text.count), looks, isRightToLeft: false, base: vertical ? .east : .south)
+        fill(&p, text, 0..<text.count, contentEnd: end.content, isASCII: end.isASCII, isPlain: end.isASCII && !end.hasControls, hasOneStyle: hasOneStyle, .standard)
+        return p
     }
 
     /// Where a line should end that starts at a byte offset inside a paragraph, and whether that is inside a word.
@@ -218,23 +236,39 @@ extension TextLayout {
     /// - Parameter isOnly: Whether the line will be the only one made of the paragraph.
     package init(line text: Range<Int>, of p: inout Paragraph, indent: Float = 0, width: Float = .infinity, truncation: TextTruncation = .none, mark: LineMark? = nil, isOnly: Bool = false,
                  shaper: inout TextShaper) {
+        self.init(empty: Self.options(p, truncation))
+        let a = p.scalar(at: text.lowerBound), b = max(a, p.scalar(at: text.upperBound))
+        addOnlyLine(&p, a, b, indent: indent, width: width, truncates: truncation != .none, mark: mark, shaper: &shaper)
+        if isOnly || truncation != .none || a == 0 && b == p.text.count && p.starts.isEmpty && p.ends.isEmpty { paragraphs = [FoldedParagraph(p, isLast: true)] }
+        else {
+            paragraphs = [FoldedParagraph(p.part(a..<b, &fragments), isLast: true)]
+            lines[0].move(by: a)
+        }
+        finishLine()
+    }
+    /// A line with all of a paragraph that nobody else needs.
+    /// - Parameter look: Sees each run, but doesn't get their glyphs in one piece.
+    package static func line(_ p: consuming Paragraph, shaper: inout TextShaper, _ look: (LineRun) -> Void) -> (layout: TextLayout, trailingWidth: Float) {
+        var made = TextLayout(empty: options(p, .none))
+        made.addOnlyLine(&p, 0, p.text.count, indent: 0, width: .infinity, truncates: false, mark: nil, shaper: &shaper)
+        let trailing = made.lookAtRuns(of: p, look)
+        made.paragraphs = [FoldedParagraph(p, isLast: true)]
+        made.finishLine()
+        return (made, trailing)
+    }
+    private static func options(_ p: borrowing Paragraph, _ truncation: TextTruncation) -> LayoutOptions {
         var options = LayoutOptions()
         options.isVertical = p.base == .east
         options.truncation = truncation
-        self.init(empty: options)
-        let a = p.scalar(at: text.lowerBound), b = max(a, p.scalar(at: text.upperBound))
+        return options
+    }
+    private mutating func addOnlyLine(_ p: inout Paragraph, _ a: Int, _ b: Int, indent: Float, width: Float, truncates: Bool, mark: LineMark?, shaper: inout TextShaper) {
         var visible = b
         while visible > a, Paragraph.isTrimmed(p.text[visible &- 1]) { visible &-= 1 }
         let o = partitionPoint(p.opportunities.count) { p.opportunities[$0].position < b }
         let isHyphen = b > a && b < p.contentEnd && (p.text[b &- 1] == 0xAD || p.opportunities[o].position == b && p.opportunities[o].kind == .hyphen)
         addLine(0, &p, a, BreakOpportunity(position: b, visibleEnd: visible, kind: isHyphen ? .hyphen : .word), room: Double(width) - Double(indent), indent: indent,
-                truncates: truncation != .none, mark: mark, keepsFragments: true, shaper: &shaper)
-        if isOnly || truncation != .none || a == 0 && b == p.text.count && p.starts.isEmpty && p.ends.isEmpty { paragraphs = [FoldedParagraph(p)] }
-        else {
-            paragraphs = [FoldedParagraph(p.part(a..<b, &fragments))]
-            lines[0].move(by: a)
-        }
-        finishLine()
+                truncates: truncates, mark: mark, keepsFragments: true, shaper: &shaper)
     }
 
     /// The same line stretched by `slack`. `nil` if it has no place to stretch at.
@@ -248,17 +282,23 @@ extension TextLayout {
     /// The line's glyphs by font and style, from left to right.
     package func runs() -> [LineRun] {
         var out: [LineRun] = []
-        let line = lines[0], p = paragraphs[0].whole
-        for f in fragments(of: line, p) {
+        _ = lookAtRuns { if out.isEmpty || !out[out.count &- 1].join($0) { out.append($0) } }
+        return out
+    }
+    /// Shows all runs, of which some may belong together. Returns the width of the white space at the end of the line.
+    package func lookAtRuns(_ look: (LineRun) -> Void) -> Float { paragraphs[0].withWhole { lookAtRuns(of: $0, look) } }
+    private func lookAtRuns(of p: borrowing Paragraph, _ look: (LineRun) -> Void) -> Float {
+        let all = fragments(of: lines[0], p)
+        let line = lines[0], styles = p.styles
+        for f in all {
             let item = p.items.isEmpty ? nil : p.items[f.item]
             guard let item else { continue }
             let kind: LineRun.Kind = switch f.kind { case .text: .text; case .tab: .tab; case .box: .box; case .hyphen, .ellipsis: .mark }
             func add(_ glyphs: Range<Int>, _ scalars: Range<Int>, _ style: Int, _ x: Double, _ width: Float) {
-                let s = p.styles[style]
-                let run = LineRun(kind: kind, text: p.offsets[scalars.lowerBound]..<p.offsets[min(scalars.upperBound, p.text.count)], tag: s.tag, font: p.fonts[item.font], size: p.size(of: item, s),
-                                   baselineOffset: s.baselineOffset, x: Float(x), width: width, isRightToLeft: item.level & 1 == 1, gravity: item.gravity, isCentered: p.base.isAcross,
-                                   box: kind == .box ? s.box : nil, glyphs: GlyphIndices(glyphs))
-                if out.isEmpty || !out[out.count &- 1].join(run) { out.append(run) }
+                let run = LineRun(kind: kind, text: p.offsets[scalars.lowerBound]..<p.offsets[min(scalars.upperBound, p.text.count)], tag: styles[style].tag, font: p.fonts[item.font], size: p.size(of: item, styles[style]),
+                                   baselineOffset: styles[style].baselineOffset, x: Float(x), width: width, isRightToLeft: item.level & 1 == 1, gravity: item.gravity, isCentered: p.base.isAcross,
+                                   box: kind == .box ? styles[style].box : nil, glyphs: GlyphIndices(glyphs))
+                look(run)
             }
             if f.kind != .text || p.styleRuns.isEmpty { add(f.glyphs, f.scalars, f.kind == .text ? p.styleIndex(at: f.scalars.lowerBound) : item.style, line.x + f.x, f.width); continue }
             // Text that was shaped together can still differ in colour.
@@ -279,7 +319,7 @@ extension TextLayout {
                 add(first..<g, max(low, f.scalars.lowerBound)..<max(low, max(end, high &+ 1)), style, left, Float(x - left))
             }
         }
-        return out
+        return all.reduce(0) { $0 + $1.width } - lines[0].width
     }
 
     @inline(__always)
@@ -290,8 +330,6 @@ extension TextLayout {
 
     /// Where the visible text of the line ends.
     package var visibleEnd: Int { paragraphs[0].kept[0].offsets[min(lines[0].visibleEnd, paragraphs[0].count)] }
-    /// The width of the white space at the end of the line.
-    package var trailingWidth: Float { fragments(of: lines[0], paragraphs[0].whole).reduce(0) { $0 + $1.width } - lines[0].width }
 
     /// Goes over the places where a caret can stand, from left to right.
     package func forEachStop(_ body: (_ x: Float, _ offset: Int, _ isLeading: Bool) -> Void) {

@@ -8,6 +8,7 @@ import FontLayout
 import FontParser
 import FontShaper
 import FontUnicode
+import Sync
 
 /// What a font is like, in broad strokes.
 public struct FontTraits: OptionSet, Hashable, Sendable {
@@ -84,19 +85,28 @@ public struct AppleFeature: Equatable, Sendable {
     public let selectors: [Selector]
 }
 
-/// A font at a size. Cheap to copy.
+/// A font at a size. Copies are as cheap as those of a reference.
 ///
 ///     let font = Font("Helvetica Neue", size: 14, in: .system)
 ///     font.ascent + font.descent + font.leading
 public struct Font: Sendable, Equatable {
-    public let face: TextFont
+    /// Texts carry their fonts around with every piece of them, so all of a font's parts are in one place.
+    @usableFromInline final class Parts: Sendable {
+        @usableFromInline let face: TextFont, size: Float, matrix: AffineTransform2D, descriptor: FontDescriptor
+        let cascade: FontCascade
+        let instance = OnceCell<FontInstance?>()
+        init(_ f: TextFont, _ s: Float, _ m: AffineTransform2D, _ d: FontDescriptor, _ c: FontCascade) { face = f; size = s; matrix = m; descriptor = d; cascade = c }
+    }
+    @usableFromInline let parts: Parts
+
+    @inlinable public var face: TextFont { parts.face }
     /// In points.
-    public let size: Float
+    @inlinable public var size: Float { parts.size }
     /// Applied to each glyph.
-    public let matrix: AffineTransform2D
-    public let descriptor: FontDescriptor
+    @inlinable public var matrix: AffineTransform2D { parts.matrix }
+    @inlinable public var descriptor: FontDescriptor { parts.descriptor }
     /// The fonts for characters that this one doesn't have.
-    let cascade: FontCascade
+    var cascade: FontCascade { parts.cascade }
     public var features: [FontFeature] { descriptor.features }
 
     /// A font from a file's bytes. `FontDescriptor` finds installed ones.
@@ -110,11 +120,10 @@ public struct Font: Sendable, Equatable {
     }
     public init(_ face: TextFont, size: Float, matrix: AffineTransform2D = .identity, descriptor: FontDescriptor = FontDescriptor(), fallbacks: [TextFont] = [],
                 fallback: (@Sendable (FallbackRequest) -> TextFont?)? = nil) {
-        self.face = face; self.size = size; self.matrix = matrix
         var d = descriptor
         d.size = size
-        self.descriptor = d
-        cascade = FontCascade([face] + fallbacks, fallback: fallback)
+        if d.variation.isEmpty { d.variation = face.variation.filter { $0.tag != .opsz } }
+        parts = Parts(face, size, matrix, d, FontCascade([face] + fallbacks, fallback: fallback))
     }
 
     /// Adds the axis for the size of the text, which follows the font's size unless it is set.
@@ -130,14 +139,14 @@ public struct Font: Sendable, Equatable {
         d.size = size
         var face = face
         // Fonts that adapt to the size are different fonts at each.
-        if self.face.adaptsToSize { face = TextFont(self.face.shaping.face, axes: Self.axes(self.face.shaping.face, variation, size), style: self.face.shaping.style, pointSize: size) }
+        if self.face.adaptsToSize { face = .shared(self.face.shaping.face, axes: Self.axes(self.face.shaping.face, variation, size), style: self.face.shaping.style, pointSize: size) }
         return Font(face, size: size, matrix: matrix ?? self.matrix, descriptor: d, fallbacks: Array(cascade.fonts.dropFirst()), fallback: cascade.fallback)
     }
     /// The same font elsewhere on its axes.
     public func withVariation(_ variation: [FontAxisSetting]) -> Font {
         var d = descriptor
         for v in variation { d.variation.removeAll { $0.tag == v.tag }; d.variation.append(v) }
-        let f = TextFont(face.shaping.face, axes: Self.axes(face.shaping.face, d.variation, size), style: face.shaping.style, pointSize: face.adaptsToSize ? size : 0)
+        let f = TextFont.shared(face.shaping.face, axes: Self.axes(face.shaping.face, d.variation, size), style: face.shaping.style, pointSize: face.adaptsToSize ? size : 0)
         return Font(f, size: size, matrix: matrix, descriptor: d, fallbacks: Array(cascade.fonts.dropFirst()), fallback: cascade.fallback)
     }
     /// The same font with other settings for its features.
@@ -147,7 +156,7 @@ public struct Font: Sendable, Equatable {
         return Font(face, size: size, matrix: matrix, descriptor: d, fallbacks: Array(cascade.fonts.dropFirst()), fallback: cascade.fallback)
     }
 
-    public static func == (a: Font, b: Font) -> Bool { a.face === b.face && a.size == b.size && a.matrix == b.matrix && a.features == b.features && a.cascade.fonts.count == b.cascade.fonts.count }
+    public static func == (a: Font, b: Font) -> Bool { a.parts === b.parts || a.face === b.face && a.size == b.size && a.matrix == b.matrix && a.features == b.features && a.cascade.fonts.count == b.cascade.fonts.count }
 
     // MARK: - Measurements
 
@@ -177,21 +186,18 @@ public struct Font: Sendable, Equatable {
     }
     public var file: FontFace { face.shaping.face.font }
 
-    /// Old fonts whose lines Core Text sets further apart than they ask for.
-    var needsRoom: Bool {
-        let name = postScriptName
-        for (start, others) in [("Helvetica", "HelveticaNeue"), ("Times-", ""), ("Courier", "CourierNew"), ("Palatino-", ""), ("HoeflerText-", "HoeflerText-Ornaments"), ("Skia-", ""), ("GranthaSangamMN-", "")]
-        where name.hasPrefix(start) && (others.isEmpty || !name.hasPrefix(others)) { return true }
-        return name == "AcademyEngravedLetPlain" || name == "PartyLetPlain" || name == "STSong" || name == "Sathu" || name == "Silom"
-    }
-
     // MARK: - Names
 
-    public var postScriptName: String { name(.postScript) ?? "" }
+    // Places on the axes of a variable font have names of their own.
+    private var instance: FontInstance? { parts.instance.getOrInitialize { file.instance(at: variation) } }
+    public var postScriptName: String { instance?.postScriptName ?? file.name(6) ?? "" }
     public var familyName: String { file.name(16) ?? name(.family) ?? "" }
     public var fullName: String { name(.full) ?? familyName }
     public var displayName: String { fullName }
-    public func name(_ key: FontNameKey) -> String? { file.name(Int(key.rawValue)) ?? (key == .style ? file.name(2) : nil) }
+    public func name(_ key: FontNameKey) -> String? {
+        let own: String? = switch key { case .postScript: instance?.postScriptName; case .full: instance?.fullName; case .style, .subfamily: instance?.style; default: nil }
+        return own ?? file.name(Int(key.rawValue)) ?? (key == .style ? file.name(2) : nil)
+    }
 
     /// A name in the first of `languages` that the font has it in, or in English.
     public func localizedName(_ key: FontNameKey, languages: [LanguageTag]) -> (name: String, language: LanguageTag)? {

@@ -11,10 +11,10 @@ public struct FontFace: Sendable {
         public let tag: Tag
         public let range: Range<Int>
     }
-    /// The font, unpacked if it was compressed, but without `pictures`.
+    /// The font, unpacked if it was compressed, but without what is `outside`.
     public let data: [UInt8]
-    /// Pictures that weren't loaded with the rest.
-    public private(set) var pictures: OutsidePictures?
+    /// The table that wasn't loaded with the rest, if there is one.
+    public private(set) var outside: OutsideTable?
     /// What the font calls its format: `OTTO`, `true`, or 1.0.
     public let version: UInt32
     /// Sorted by tag.
@@ -58,18 +58,18 @@ public struct FontFace: Sendable {
         }
     }
 
-    /// Opens a font whose last table, `sbix`, follows after `data` but is read piece by piece. The pictures of an emoji font
-    /// take a hundred times as much room as all else in it, and few of them are ever seen.
-    public init(data: [UInt8], pictures: OutsidePictures) throws(FontError) {
-        guard pictures.range.lowerBound == data.count else { throw .damaged }
-        try self.init(data, at: 0, end: pictures.range.upperBound)
-        self.pictures = pictures
+    /// Opens a font whose last table, `sbix` or `hvgl`, follows after `data` but is read piece by piece. The pictures of an emoji font and the outlines
+    /// of PingFang take up to a hundred times as much room as all else in them, and few are ever seen.
+    public init(data: [UInt8], outside: OutsideTable) throws(FontError) {
+        guard outside.range.lowerBound == data.count else { throw .damaged }
+        try self.init(data, at: 0, end: outside.range.upperBound)
+        self.outside = outside
     }
 
     /// This font with everything loaded, as is needed to write it or parts of it.
     public var whole: FontFace {
-        guard let pictures else { return self }
-        return FontFace(data: data + pictures.read(pictures.range), like: self)
+        guard let outside else { return self }
+        return FontFace(data: data + outside.read(outside.range), like: self)
     }
     private init(data: [UInt8], like other: FontFace) { self.data = data; version = other.version; tables = other.tables; wasType1 = other.wasType1 }
 
@@ -90,16 +90,13 @@ public struct FontFace: Sendable {
 
     /// A copy of some of the font, wherever it is. What doesn't exist is 0.
     public func part(_ r: Range<Int>) -> [UInt8] {
-        if let pictures, r.lowerBound >= pictures.range.lowerBound, r.upperBound <= pictures.range.upperBound {
-            let got = pictures.read(r)
-            if got.count == r.count { return got }
-        }
+        if let got = outside?.part(r) { return got }
         var out: [UInt8] = []
         out.append(bytes, r)
         return out
     }
 
-    /// Reads from anywhere in the font, except in `pictures`.
+    /// Reads from anywhere in the font, except from what is `outside`.
     public var bytes: FontBytes { @_lifetime(borrow self) get { FontBytes(data.span.bytes) } }
 
     /// Where a table is, or `nil` if the font doesn't have it or it is empty.
@@ -121,13 +118,19 @@ public struct FontFace: Sendable {
     }
 }
 
-/// A table with pictures that stays where it is until one of them is needed.
-public struct OutsidePictures: Sendable {
+/// A table that stays where it is until some of it is needed.
+public struct OutsideTable: Sendable {
     /// Where the table would be in the font's data.
     public let range: Range<Int>
     /// Gets some of it. It must give the same bytes each time.
     public let read: @Sendable (Range<Int>) -> [UInt8]
     public init(_ range: Range<Int>, read: @escaping @Sendable (Range<Int>) -> [UInt8]) { self.range = range; self.read = read }
+    /// `nil` for what isn't all in the table.
+    func part(_ r: Range<Int>) -> [UInt8]? {
+        guard r.lowerBound >= range.lowerBound, r.upperBound <= range.upperBound else { return nil }
+        let got = read(r)
+        return got.count == r.count ? got : nil
+    }
 }
 
 /// The suitcases of old Macs (`.dfont`), where fonts are resources of type `sfnt`.
@@ -197,4 +200,15 @@ public enum FontFile {
         while i < n { pairs &+= UInt64(raw.load(fromByteOffset: i, as: UInt8.self)) &<< UInt64(24 &- (i & 3) &* 8); i &+= 1 }
         return UInt32(truncatingIfNeeded: pairs &+ high)
     }
+}
+
+// MARK: - Earlier names
+
+@available(*, deprecated, renamed: "OutsideTable")
+public typealias OutsidePictures = OutsideTable
+extension FontFace {
+    @available(*, deprecated, renamed: "outside")
+    public var pictures: OutsideTable? { outside }
+    @available(*, deprecated, renamed: "init(data:outside:)")
+    public init(data: [UInt8], pictures: OutsideTable) throws(FontError) { try self.init(data: data, outside: pictures) }
 }

@@ -123,10 +123,14 @@ struct Looks: Sendable {
     /// The fonts of the items.
     var fonts: [TextFont]
     let paragraphs: [ParagraphStyle]
-    let places: [ParagraphPlaces]
+    /// Mostly there is only one of them.
+    private let firstPlaces: ParagraphPlaces?, otherPlaces: [ParagraphPlaces]
     init(styles: [TextStyle], fonts: [TextFont], paragraphs: [ParagraphStyle]) {
-        self.styles = styles; self.fonts = fonts; self.paragraphs = paragraphs; places = paragraphs.map { ParagraphPlaces($0) }
+        self.styles = styles; self.fonts = fonts; self.paragraphs = paragraphs
+        firstPlaces = paragraphs.first.map { ParagraphPlaces($0) }
+        otherPlaces = paragraphs.count > 1 ? paragraphs.dropFirst().map { ParagraphPlaces($0) } : []
     }
+    func places(_ i: Int) -> ParagraphPlaces { i == 0 ? firstPlaces! : otherPlaces[i &- 1] }
 }
 
 /// What a paragraph's style has to say about where its lines go. Reading this counts no references, so it is quick.
@@ -146,7 +150,7 @@ public struct Paragraph: Sendable {
     /// Bytes of the whole text, including the separator at the end.
     public var range: Range<Int> { offsets.start..<offsets[offsets.count] }
     public var style: ParagraphStyle { looks[0].paragraphs[Int(head.paragraphStyle)] }
-    var places: ParagraphPlaces { looks[0].places[Int(head.paragraphStyle)] }
+    var places: ParagraphPlaces { looks[0].places(Int(head.paragraphStyle)) }
     /// Always one, which most paragraphs share.
     var looks: [Looks]
 
@@ -372,11 +376,15 @@ public struct TextShaper: ~Copyable {
         if fonts.count > 64 { fonts = []; facts = []; known = []; answers.forget() }
         firstFonts.removeAll(keepingCapacity: true)
         answers.forget()
-        // A copy of our own. Threads that lay out parts of the same text would get in each other's way.
         styles = []
         paragraphStyles = []
-        for s in text.paragraphs.values { paragraphStyles.append(s) }
-        if text.styles.values.count <= 8 { for s in text.styles.values { styles.append(s); firstFonts.append(number(of: s.fonts.fonts[0])) } }
+        if text.styles.values.count <= 8 {
+            styles = text.styles.values
+            for i in styles.indices { firstFonts.append(number(of: styles[i].fonts.fonts[0])) }
+        }
+        paragraphStyles = text.paragraphs.values
+        // Threads that lay out parts of the same text would get in each other's way without a copy of their own.
+        if text.utf8.count >= longText { styles = styles.map { $0 }; paragraphStyles = paragraphStyles.map { $0 } }
         looks = [Looks(styles: styles, fonts: fonts, paragraphs: paragraphStyles.count <= 8 ? paragraphStyles : [])]
         return text.styles.values.count == 1
     }
@@ -482,7 +490,16 @@ public struct TextShaper: ~Copyable {
             p.refine(&boundaries, of: scalars.span, .line, phrases)
             for i in 1..<max(content, 1) where boundaries[i].contains(.line) { lineStarts.append(Int32(truncatingIfNeeded: i)) }
         }
-        if p.styles.contains(where: { $0.isWhole || $0.unit == .word }) {
+        var hasWhole = false, changesLetters = false, hasPadding = false
+        do {
+            let styles = p.styles
+            for i in styles.indices {
+                hasWhole = hasWhole || styles[i].isWhole || styles[i].unit == .word
+                changesLetters = changesLetters || styles[i].letterCase != nil || styles[i].capitals != .normal
+                hasPadding = hasPadding || styles[i].padding.start != 0 || styles[i].padding.end != 0
+            }
+        }
+        if hasWhole {
             lineStarts.removeAll { i in
                 let s = p.styleIndex(at: Int(i))
                 return (p.styles[s].isWhole || p.styles[s].unit == .word) && p.styleIndex(at: Int(i) &- 1) == s
@@ -497,16 +514,20 @@ public struct TextShaper: ~Copyable {
             }
             p.shown = shown
         }
-        if p.styles.contains(where: { $0.letterCase != nil || $0.capitals != .normal }) { p.adaptLetters() }
+        if changesLetters { p.adaptLetters() }
         if p.fonts.count != fonts.count { p.fonts = fonts }
         if !isSimple || !itemizePlainly(&p, contents) { itemize(&p, scalars, contents) }
-        for k in p.items.indices {
-            (p.items[k].ascent, p.items[k].descent) = p.extent(facts[p.items[k].font].metrics, p.items[k].style, p.items[k].gravity, scale: p.items[k].scale, isBox: p.items[k].kind == .box)
+        do {
+            let styles = p.styles, base = p.base
+            for k in p.items.indices {
+                let item = p.items[k]
+                (p.items[k].ascent, p.items[k].descent) = Paragraph.extent(facts[item.font].metrics, styles[item.style], item.gravity, base: base, scale: item.scale, isBox: item.kind == .box)
+            }
         }
         shapeItems(&p, scalars.span)
         findOpportunities(&p, scalars.span)
         swap(&scalars, &self.scalars); swap(&boundaries, &self.boundaries)
-        if p.styles.contains(where: { $0.padding.start != 0 || $0.padding.end != 0 }) { p.addPadding() }
+        if hasPadding { p.addPadding() }
     }
 
     // MARK: - Items
@@ -871,21 +892,21 @@ public struct TextShaper: ~Copyable {
 extension Paragraph {
     /// How much room a line needs above and below its baseline for text or a box.
     /// - Parameter scale: That of the font, if it isn't as large as the style says.
-    func extent(_ m: FontMetrics, _ styleIndex: Int, _ gravity: TextGravity, scale: Float? = nil, isBox: Bool) -> (ascent: Float, descent: Float) {
-        let size = styles[styleIndex].lineSize ?? styles[styleIndex].size, s = styles[styleIndex].fonts.sizing == .matched && styles[styleIndex].lineSize == nil ? scale ?? size / m.unitsPerEm : size / m.unitsPerEm
+    static func extent(_ m: FontMetrics, _ style: borrowing TextStyle, _ gravity: TextGravity, base: TextGravity, scale: Float? = nil, isBox: Bool) -> (ascent: Float, descent: Float) {
+        let size = style.lineSize ?? style.size, s = style.fonts.sizing == .matched && style.lineSize == nil ? scale ?? size / m.unitsPerEm : size / m.unitsPerEm
         var up = m.ascender * s, down = -m.descender * s, gap = m.lineGap * s
-        if isBox, let box = styles[styleIndex].box { up = box.ascent; down = box.descent; gap = 0 }
+        if isBox, let box = style.box { up = box.ascent; down = box.descent; gap = 0 }
         else if base.isAcross {
             up = gravity.isAcross ? size / 2 : (m.ascender - m.descender) * s / 2
             down = up
         } else if gravity == .north { swap(&up, &down) }
         else if gravity.isAcross { up = (up + down) / 2; down = up }
-        switch styles[styleIndex].lineHeight {
+        switch style.lineHeight {
         case .natural: up += gap / 2; down += gap / 2
         case .multiple(let times): let extra = (times * size - up - down) / 2; up += extra; down += extra
         case .fixed(let h): let extra = (h - up - down) / 2; up += extra; down += extra
         }
-        let raised = styles[styleIndex].baselineOffset
+        let raised = style.baselineOffset
         return (up + raised, down - raised)
     }
     /// How large an item is. It says how large a unit of its font is, which is exact for the size of its style and for whole sixteenths.
@@ -896,7 +917,7 @@ extension Paragraph {
     }
     /// How high a line is that has nothing on it.
     func emptyExtent(at scalar: Int) -> (ascent: Float, descent: Float) {
-        let style = styleIndex(at: scalar), room = extent(styles[style].fonts.fonts[0].metrics, style, base.isAcross ? .south : styles[style].gravity ?? base, isBox: false)
+        let style = styleIndex(at: scalar), room = Self.extent(styles[style].fonts.fonts[0].metrics, styles[style], base.isAcross ? .south : styles[style].gravity ?? base, base: base, isBox: false)
         return (max(0, room.ascent), max(0, room.descent))
     }
 }

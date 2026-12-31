@@ -89,6 +89,37 @@ import CoreText
         }
     }
 
+    /// What a maker keeps from the line before must never be seen in the next.
+    @Test func `lines made one after the other`() throws {
+        let f = try #require(Font("Helvetica", size: 13, in: .system)), hoefler = try #require(Font("HoeflerText-Regular", size: 13, in: .system))
+        let changes: [(inout TextAttributes) -> Void] = [
+            { _ in }, { $0.font = f.withSize(20) }, { $0.font = hoefler }, { $0.tracking = 2 }, { $0.isKerned = false }, { $0.ligatures = .none }, { $0.features = [FontFeature(FontCore.Tag("smcp"))] }, { $0.language = LanguageTag("ja") },
+            { $0.wordSpacing = 5 }, { $0.baselineOffset = 4 }, { $0.superscript = 1 }, { $0.orientation = .upright }, { $0.gravity = .east }, { $0.directions = [.rightToLeftOverride] }, { $0.letterCase = .uppercase },
+            { $0.capitals = .small }, { $0.glyph = GlyphID(rawValue: 40) }, { $0.unit = .word }, { $0.tag = 3 }, { $0.lineHeight = LineHeight.fixed(39) },
+            { $0.delegate = RunDelegate(InlineBox(width: 33, ascent: 12, descent: 3)) }, { $0.ruby = RubyAnnotation("up") }, { $0.foregroundColor = [1, 0, 0, 1] },
+        ]
+        func look(_ l: Line) -> String {
+            let runs = l.runs.map { r in "\(r.range) \(r.font.postScriptName) \(r.font.size) \(r.gravity) \(r.attributes.tag) \(String(describing: r.attributes.foregroundColor)) \(r.glyphs) \(r.advances) \(r.textOffsets) \(r.positions)" }
+            return "\(l.string) \(l.range) \(l.bounds) \(l.trailingWhitespaceWidth) \(l.isVertical) \(runs)"
+        }
+        var maker = LineMaker(), seen: Set<String> = [], number = 0
+        for a in changes.indices {
+            for b in [a, 0, a, (a * 7 + 3) % changes.count] {
+                for text in ["AVAST office fi 骨 12 ", "", "one\ntwo", "سلام To"] {
+                    var t = TextAttributes(f), p = ParagraphStyle()
+                    changes[b](&t)
+                    number += 1
+                    if number % 5 == 0 { p.direction = .rightToLeft }
+                    let all = AttributedText(text, t, paragraph: p), isVertical = number % 7 == 0, made = look(maker.line(all, vertical: isVertical))
+                    #expect(made == look(Line(all, vertical: isVertical)), "\(b) after \(a): \(text)")
+                    if text.utf8.count > 20, !isVertical, p.direction == .invalid { seen.insert(made) }
+                }
+            }
+        }
+        // Nearly all of the changes can be seen, so a mix-up would be as well.
+        #expect(seen.count > 15)
+    }
+
     static let prose = "The art of setting type is older than printing itself.\nA second paragraph follows here, with enough words to fill several lines of a narrow column, and one veryveryverylongwordthatcannotfitanywhere at all.\n\nLast."
 
     @Test(arguments: ["Helvetica", "Times-Roman", "Georgia", "AvenirNext-Regular", "Menlo-Regular"]) func frames(_ name: String) throws {

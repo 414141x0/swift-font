@@ -38,7 +38,7 @@ public struct Typesetter: ~Copyable {
         var shaper = shaper
         paragraphs = shaper.shape(s.text, 0..<text.count, vertical: vertical)
         self.shaper = shaper
-        if paragraphs.contains(where: { $0.style.list != nil }) {
+        if text.hasLists {
             var counter = ListCounter()
             markers = paragraphs.map { counter.next($0.style.list) }
         }
@@ -78,7 +78,7 @@ public struct Typesetter: ~Copyable {
     /// A line with the text between two byte offsets.
     public mutating func line(_ range: Range<Int>, offset: Float = 0) -> Line {
         precondition(range.lowerBound >= 0 && range.upperBound <= text.count)
-        let k = paragraphIndex(at: range.lowerBound), empty = text.attributes(at: min(range.lowerBound, max(0, text.count &- 1))).attributes.font
+        let k = paragraphIndex(at: range.lowerBound), empty = text.font(at: min(range.lowerBound, max(0, text.count &- 1)))
         var line: Line
         if range.upperBound <= paragraphs[k].range.upperBound {
             line = Line(TextLayout(line: range, of: &paragraphs[k], indent: offset, shaper: &shaper), attributes, range, empty: empty)
@@ -109,7 +109,7 @@ public struct Typesetter: ~Copyable {
     mutating func truncatedLine(from start: Int, width: Float, offset: Float, _ how: TextTruncation) -> Line {
         let k = paragraphIndex(at: start), range = start..<paragraphs[k].range.upperBound
         let layout = TextLayout(line: range, of: &paragraphs[k], indent: offset, width: width + offset, truncation: how, shaper: &shaper)
-        var line = Line(layout, attributes, range, empty: text.attributes(at: min(start, max(0, text.count &- 1))).attributes.font)
+        var line = Line(layout, attributes, range, empty: text.font(at: min(start, max(0, text.count &- 1))))
         if !rubies.isEmpty { line.annotate(rubies.filter { $0.range.upperBound <= layout.visibleEnd }) }
         mark(&line, k)
         return line

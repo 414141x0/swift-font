@@ -42,6 +42,19 @@ import FontCoreText
 
 To draw into a view or a window of the system, make a `CGImage` of the context's pixels: see `CG` in the package swift-cg.
 
+### For a browser
+
+Also there are the functions that aren't in Apple's headers but that WebKit is built on: fonts of the interface and its text styles (`CTFontDescriptorCreateForUIType`, `CTFontDescriptorCreateWithTextStyle`), the generic families of CSS (`CTFontDescriptorCreateForCSSFamily`), fonts for characters that a font doesn't have (`CTFontCreateForCharactersWithLanguage`), shaping for those who lay out lines themselves (`CTFontShapeGlyphs`), text that comes in pieces (`CTLineCreateWithUniCharProvider`), colour glyphs, and fonts from the net (`CTFontManagerCreateMemorySafeFontDescriptorFromData`).
+
+Arrays take the place of pointers, and grow by themselves: the handler of `CTFontShapeGlyphs` only hears where glyphs were added or removed. These things are different on purpose or because a font is missing:
+
+- A variable font has one PostScript name, not one for each weight.
+- Apple's emoji are as large as the font's size says. Core Text draws them larger below 26 points.
+- Fonts that Apple keeps outside its font folders, such as PingFang, aren't found. Hiragino Sans GB takes its place.
+- The language for composition of a paragraph style is kept but has no effect, nor have a font's palettes and tracks in descriptors.
+
+After fonts were installed or removed, call `CTFontManagerEnableAllUserFonts` or `SystemFonts.shared.refresh()`. A `CTFont` leads to the font it is made of with its property `font`.
+
 ### What Core Text can't do
 
 - Lay text out again after a change without starting from nothing: `TextLayout.update`

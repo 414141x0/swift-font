@@ -15,7 +15,17 @@ public final class CTRun {
     /// Read when they are first asked for.
     lazy var glyphs: [CGGlyph] = run.glyphs.map { CGGlyph(truncatingIfNeeded: $0.rawValue) }
     lazy var places: [CGPoint] = run.positions.map { CGPoint($0) }
-    lazy var advances: [CGSize] = run.advances.map { CGSize(width: CGFloat($0), height: 0) }
+    /// How far each glyph moves the pen, and how far it is from where the pen is.
+    lazy var steps: (advances: [CGSize], origins: [CGPoint]) = {
+        let glyphs = run.glyphs, advances = run.advances, places = run.positions, pens = run.origins
+        var all = glyphs.indices.map { i in
+            PlacedGlyph(glyph: glyphs[i], index: i, advance: CGSize(width: CGFloat(advances[i]), height: 0),
+                        origin: CGPoint(x: CGFloat(places[i].x - pens[i].x), y: CGFloat(places[i].y - pens[i].y)))
+        }
+        spreadKerning(&all, run.font)
+        return (all.map(\.advance), all.map(\.origin))
+    }()
+    var advances: [CGSize] { steps.advances }
     lazy var indices: [CFIndex] = run.textOffsets.map { positions.unit($0) }
     init(_ r: GlyphRun, _ p: Positions, _ a: [String: Any]) { run = r; positions = p; attributes = a }
     func range(_ r: CFRange) -> Range<Int> {
@@ -67,16 +77,49 @@ public final class CTFrame {
     }
 }
 
+// MARK: - Text in pieces
+
+/// Gives the text from `stringIndex` on, or as much of it as is at hand, with the attributes that all of it has. `nil` after the end. If only a part of the characters
+/// counts, `charCount` says how many.
+public typealias CTUniCharProviderCallback = (_ stringIndex: CFIndex, _ charCount: inout CFIndex, _ attributes: inout [String: Any]?, _ refCon: Any?) -> [UniChar]?
+/// Hears that a piece has been read.
+public typealias CTUniCharDisposeCallback = (_ chars: [UniChar], _ refCon: Any?) -> Void
+
+extension CFAttributedString {
+    fileprivate convenience init(from provide: CTUniCharProviderCallback, _ dispose: CTUniCharDisposeCallback?, _ refCon: Any?) {
+        var units: [UniChar] = [], runs: [(end: Int, attributes: [Key: Any])] = []
+        while true {
+            var count = CFIndex.max, attributes: [Key: Any]?
+            guard let piece = provide(units.count, &count, &attributes, refCon) else { break }
+            let n = min(count, piece.count)
+            if n > 0 { units += piece[..<n]; runs.append((units.count, attributes ?? [:])) }
+            dispose?(piece, refCon)
+            if n <= 0 { break }
+        }
+        // Pairs of units may have come in two pieces, so only the whole is text.
+        self.init(String(decoding: units, as: UTF16.self), runs)
+    }
+}
+
 // MARK: - Runs
 
 public func CTRunGetGlyphCount(_ run: CTRun) -> CFIndex { run.run.count }
 public func CTRunGetAttributes(_ run: CTRun) -> [String: Any] {
     // The font that is used may be another than the one asked for.
     var a = run.attributes
-    a[kCTFontAttributeName] = CTFont(run.run.font)
+    let wanted = a[kCTFontAttributeName] as? CTFont ?? defaultFont
+    a[kCTFontAttributeName] = wanted.font == run.run.font ? wanted : CTFont(run.run.font)
     return a
 }
-public func CTRunGetStatus(_ run: CTRun) -> CTRunStatus { CTRunStatus(rawValue: run.run.status.rawValue) }
+public func CTRunGetStatus(_ run: CTRun) -> CTRunStatus {
+    var status = CTRunStatus(rawValue: run.run.status.rawValue)
+    if run.steps.origins.contains(where: { $0 != .zero }) { status.insert(.hasOrigins) }
+    return status
+}
+/// How far the first glyph is from where the run starts.
+public func CTRunGetInitialAdvance(_ run: CTRun) -> CGSize {
+    run.steps.origins.first.map { CGSize(width: $0.x, height: $0.y) } ?? .zero
+}
 public func CTRunGetGlyphsPtr(_ run: CTRun) -> [CGGlyph]? { run.glyphs }
 public func CTRunGetPositionsPtr(_ run: CTRun) -> [CGPoint]? { run.places }
 public func CTRunGetAdvancesPtr(_ run: CTRun) -> [CGSize]? { run.advances }
@@ -92,9 +135,9 @@ public func CTRunGetAdvances(_ run: CTRun, _ range: CFRange, _ buffer: inout [CG
 public func CTRunGetStringIndices(_ run: CTRun, _ range: CFRange, _ buffer: inout [CFIndex]) { copy(run.indices, run.range(range), &buffer) }
 /// Advances, and how far each glyph is from where the pen is.
 public func CTRunGetBaseAdvancesAndOrigins(_ run: CTRun, _ range: CFRange, _ advances: inout [CGSize], _ origins: inout [CGPoint]) {
-    let r = run.range(range), pens = run.run.origins.map { CGPoint($0) }
-    copy(run.advances, r, &advances)
-    copy(zip(run.places, pens).map { CGPoint(x: $0.x - $1.x, y: $0.y - $1.y) }, r, &origins)
+    let r = run.range(range)
+    copy(run.steps.advances, r, &advances)
+    copy(run.steps.origins, r, &origins)
 }
 public func CTRunGetStringRange(_ run: CTRun) -> CFRange { run.positions.range(run.run.range) }
 public func CTRunGetTypographicBounds(_ run: CTRun, _ range: CFRange) -> TypographicBounds { run.run.bounds(of: run.range(range)) }
@@ -136,6 +179,9 @@ public func CTLineCreateWithAttributedString(_ string: CFAttributedString) -> CT
         return line
     }
     return CTLine(line, s.positions, s.dictionaries)
+}
+public func CTLineCreateWithUniCharProvider(_ provide: CTUniCharProviderCallback, _ dispose: CTUniCharDisposeCallback? = nil, _ refCon: Any? = nil) -> CTLine {
+    CTLineCreateWithAttributedString(CFAttributedString(from: provide, dispose, refCon))
 }
 public func CTLineCreateTruncatedLine(_ line: CTLine, _ width: Double, _ truncationType: CTLineTruncationType, _ truncationToken: CTLine?) -> CTLine? {
     let how: Line.Truncation = switch truncationType { case .start: .start; case .end: .end; case .middle: .middle }
@@ -194,6 +240,10 @@ public func CTTypesetterCreateWithAttributedStringAndOptions(_ string: CFAttribu
     }
     return CTTypesetter(s)
 }
+public func CTTypesetterCreateWithUniCharProviderAndOptions(_ provide: CTUniCharProviderCallback, _ dispose: CTUniCharDisposeCallback? = nil, _ refCon: Any? = nil,
+                                                            _ options: [String: Any]? = nil) -> CTTypesetter? {
+    CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedString(from: provide, dispose, refCon), options)
+}
 public func CTTypesetterCreateLineWithOffset(_ typesetter: CTTypesetter, _ range: CFRange, _ offset: Double) -> CTLine {
     let s = typesetter.source
     return CTLine(typesetter.setter.typesetter.line(s.positions.bytes(range), offset: Float(offset)), s.positions, s.dictionaries)
@@ -226,6 +276,7 @@ private func options(_ a: [String: Any]?) -> (FrameOptions, CTFrameProgression) 
     func rule(_ v: Any?) -> FillRule { v as? CTFramePathFillRule == .windingNumber || number(v) == 1 ? .nonZero : .evenOdd }
     o.fillRule = rule(a?[kCTFramePathFillRuleAttributeName])
     o.margin = Float(number(a?[kCTFramePathWidthAttributeName]) ?? 0) / 2
+    o.maximumLines = number(a?[kCTFrameMaximumNumberOfLinesAttributeName]).flatMap { Int(exactly: $0) } ?? 0
     for e in a?[kCTFrameClippingPathsAttributeName] as? [Any] ?? [] {
         if let p = e as? CGPath { o.exclusions.append(.init(Path(p, flip))) }
         else if let d = e as? [String: Any], let p = d[kCTFramePathClippingPathAttributeName] as? CGPath {

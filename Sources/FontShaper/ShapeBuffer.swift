@@ -228,6 +228,8 @@ public struct ShapeBuffer: ~Copyable, Sendable {
         public static let doNotInsertDottedCircle = Options(rawValue: 0x10)
         public static let produceUnsafeToConcat = Options(rawValue: 0x40)
         public static let produceSafeToInsertTatweel = Options(rawValue: 0x80)
+        /// Leave a letter and its marks apart, even where the font has one glyph for them together.
+        public static let doNotCompose = Options(rawValue: 0x100)
     }
 
     struct Scratch: OptionSet {
@@ -278,6 +280,8 @@ public struct ShapeBuffer: ~Copyable, Sendable {
     var preCount = 0
     var postCount = 0
 
+    /// Characters that came with a glyph, in the order they were added.
+    var chosen: [(cluster: UInt32, scalar: UInt32, glyph: UInt32)] = []
     var scratch: Scratch = []
     var serial: UInt8 = 0
     var opsLeft = 0
@@ -321,6 +325,7 @@ public struct ShapeBuffer: ~Copyable, Sendable {
         preCount = 0; postCount = 0
         direction = .invalid; script = .unknown; language = .none
         scratch = []; serial = 0; randomState = 1
+        if !chosen.isEmpty { chosen.removeAll(keepingCapacity: true) }
     }
 
     public var infos: Span<GlyphInfo> {
@@ -341,6 +346,14 @@ public struct ShapeBuffer: ~Copyable, Sendable {
         len &+= 1
         postCount = 0
         isShaped = false
+    }
+
+    /// Adds a character that is to be shown with a certain glyph instead of the one the font lists for it, such as its vertical form. The font's rules see that glyph.
+    /// Clusters have to go up, and the buffer needs a `clusterLevel` that keeps characters apart. A character that is put together with its marks gets the glyph
+    /// for the whole.
+    public mutating func add(scalar: UInt32, cluster: UInt32, glyph: GlyphID) {
+        add(scalar: scalar, cluster: cluster)
+        chosen.append((cluster, scalar, glyph.rawValue))
     }
 
     public mutating func addScalars(_ scalars: Span<UInt32>) {

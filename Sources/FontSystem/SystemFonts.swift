@@ -87,6 +87,15 @@ public final class SystemFonts: Sendable {
         state.withLock { index < $0.sources.count && $0.sources[index].directory >= 0 ? ($0.sources[index].path, $0.sources[index].face) : nil }
     }
 
+    /// Which font of the library this is, if it has been loaded from there.
+    package func index(of face: ShapingFace) -> Int? { state.withLock { $0.faces.first { $0.value === face }?.key } }
+
+    /// Whether somebody added the font to those that came with the system: a user, an administrator or this program.
+    public func isUserInstalled(_ index: Int) -> Bool {
+        guard let path = file(index)?.path, let system = folders.last else { return true }
+        return !path.hasPrefix(system + "/")
+    }
+
     @discardableResult
     private func search(_ known: [String: (stamp: Stamp, fonts: [Found])]) -> Bool {
         searching.withLock { _ in
@@ -254,13 +263,21 @@ public final class SystemFonts: Sendable {
     /// Fonts of the given families, backed by whatever else is installed.
     public func cascade(_ families: [String], _ query: FontQuery = FontQuery()) -> FontCascade? {
         let fonts = families.compactMap { font($0, query) }
-        if fonts.isEmpty { return nil }
-        return FontCascade(fonts) { [self] in fallback(for: $0, query) }
+        guard let first = fonts.first else { return nil }
+        var query = query
+        query.isSerif = first.hasSerifs
+        return FontCascade(fonts) { [self, query] in fallback(for: $0, query) }
     }
 
-    /// An installed font that has a character.
-    public func fallback(for request: FallbackRequest, _ query: FontQuery = FontQuery()) -> TextFont? {
-        library.fallback(for: request, query, preferred: Self.preferences(for: request), coverage: coverage).flatMap(load)
+    /// An installed font that has a character, among those that `isAllowed` is true for.
+    public func fallback(for request: FallbackRequest, _ query: FontQuery = FontQuery(), where isAllowed: ((Int) -> Bool)? = nil) -> TextFont? {
+        // What private characters mean is up to each font, so those of the system's don't stand for what a text wants to say. Apple's logo is in all of Apple's.
+        let isPrivate = request.scalars.contains { 0xE000...0xF8FE ~= $0 || $0 >= 0xF0000 }
+        let match = library.fallback(for: request, query, preferred: Self.preferences(for: request, isSerif: query.isSerif)) { i in
+            if isPrivate, !isUserInstalled(i) { return CharacterCoverage() }
+            return isAllowed?(i) ?? true ? coverage(i) : CharacterCoverage()
+        }
+        return match.flatMap(load)
     }
 
     public func load(_ match: FontMatch) -> TextFont? {
@@ -303,21 +320,49 @@ public final class SystemFonts: Sendable {
     }
 
     /// Families that readers of a script expect to see.
-    private static func preferences(for request: FallbackRequest) -> [String] {
+    private static func preferences(for request: FallbackRequest, isSerif: Bool) -> [String] {
         if request.prefersColor { return ["Apple Color Emoji", "Noto Color Emoji"] }
         let language = request.language
-        let chinese = ["PingFang SC", "Hiragino Sans GB", "Heiti SC", "Noto Sans CJK SC", "Songti SC"]
-        let japanese = ["Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP"]
-        let korean = ["Apple SD Gothic Neo", "Noto Sans CJK KR"]
-        switch request.script {
+        return (isSerif ? serifs(request.script, language) : []) + sansSerifs(request.script, language)
+    }
+    private static func isTraditional(_ language: LanguageTag) -> Bool { language.matches("zh-Hant") || language.matches("zh-TW") || language.matches("zh-HK") || language.matches("zh-MO") }
+    /// For text whose other letters have serifs.
+    private static func serifs(_ script: Script, _ language: LanguageTag) -> [String] {
+        let japanese = ["Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP"], korean = ["AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR"]
+        switch script {
+        case .hiragana, .katakana: return japanese
+        case .hangul: return korean
+        case .han, .bopomofo:
+            if language.matches("ja") { return japanese }
+            if language.matches("ko") { return korean }
+            return isTraditional(language) ? ["Songti TC", "Noto Serif CJK TC", "Noto Serif TC"] : ["Songti SC", "Noto Serif CJK SC", "Noto Serif SC"]
+        case .arabic: return language.matches("ur") ? [] : ["Geeza Pro", "Noto Naskh Arabic"]
+        case .hebrew: return ["Times New Roman", "Noto Serif Hebrew"]
+        case .thai: return ["Thonburi", "Noto Serif Thai"]
+        case .devanagari: return ["ITF Devanagari", "Noto Serif Devanagari"]
+        case .bengali: return ["Noto Serif Bengali"]
+        case .telugu: return ["Noto Serif Telugu"]
+        case .gujarati: return ["Noto Serif Gujarati"]
+        case .tamil: return ["Noto Serif Tamil"]
+        case .armenian, .georgian, .ethiopic: return ["Noto Serif Armenian", "Noto Serif Georgian", "Noto Serif Ethiopic"]
+        case .khmer: return ["Noto Serif Khmer"]
+        case .lao: return ["Noto Serif Lao"]
+        case .myanmar: return ["Noto Serif Myanmar"]
+        case .latin, .greek, .cyrillic: return ["Times New Roman", "DejaVu Serif", "Noto Serif"]
+        default: return []
+        }
+    }
+    private static func sansSerifs(_ script: Script, _ language: LanguageTag) -> [String] {
+        let chinese = ["PingFang SC", "Hiragino Sans GB", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", "Songti SC"]
+        let japanese = ["Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP"]
+        let korean = ["Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR"]
+        switch script {
         case .hiragana, .katakana: return japanese
         case .hangul: return korean
         case .han, .bopomofo:
             if language.matches("ja") { return japanese + chinese }
             if language.matches("ko") { return korean + chinese }
-            if language.matches("zh-Hant") || language.matches("zh-TW") || language.matches("zh-HK") {
-                return ["PingFang TC", "Heiti TC", "Noto Sans CJK TC"] + chinese
-            }
+            if isTraditional(language) { return [language.matches("zh-HK") ? "PingFang HK" : "PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Noto Sans TC"] + chinese }
             return chinese
         case .arabic:
             return language.matches("ur") ? ["Noto Nastaliq Urdu", "Geeza Pro"] : ["Geeza Pro", "Noto Sans Arabic"]

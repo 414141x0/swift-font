@@ -128,8 +128,10 @@ public struct FontQuery: Equatable, Sendable {
     public var weight: Float
     public var width: Float
     public var isItalic: Bool
-    public init(weight: Float = 400, width: Float = 100, isItalic: Bool = false) {
-        self.weight = weight; self.width = width; self.isItalic = isItalic
+    /// Whether letters should have serifs, or whatever comes closest to them in other scripts. It only matters for fonts that help out.
+    public var isSerif: Bool
+    public init(weight: Float = 400, width: Float = 100, isItalic: Bool = false, isSerif: Bool = false) {
+        self.weight = weight; self.width = width; self.isItalic = isItalic; self.isSerif = isSerif
     }
 }
 

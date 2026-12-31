@@ -4,7 +4,7 @@
 import FontCore
 import FontParser
 import FontUnicode
-import Synchronization
+import Sync
 
 /// Characters, glyph classes and rules of a face, spread out so that lookups are array loads.
 final class FaceIndex: Sendable {
@@ -200,6 +200,12 @@ public final class ShapingFace: Sendable {
         if let i = index { return i.characters[scalar] }
         let data = font.data, map = characters
         return CharacterMap.View(map, FontBytes(data.span.bytes)).glyph(scalar)
+    }
+
+    /// Lends the font's map of characters, for many at once.
+    @inline(__always) package func withCharacterMap<Result>(_ body: (borrowing CharacterMap.View) -> Result) -> Result {
+        let data = font.data, map = index?.characters ?? characters
+        return body(CharacterMap.View(map, FontBytes(data.span.bytes)))
     }
 
     /// Whether the font maps every one of `text`'s visible characters.

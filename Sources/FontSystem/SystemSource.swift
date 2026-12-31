@@ -14,6 +14,14 @@ extension SystemFonts {
     public var source: FontSource {
         FontSource(library: { self.library }, load: { self.load($0) }, coverage: { self.coverage($0) }, fallback: { self.fallback(for: $0, $1) })
     }
+
+    /// The same, but other fonts than one asked for are only looked for among those that came with the system, or only among those that didn't. What fonts somebody
+    /// has added can tell who they are, which is why browsers don't use them unasked.
+    public func source(fallingBackToUserFonts isUserInstalled: Bool) -> FontSource {
+        var source = source
+        source.fallback = { self.fallback(for: $0, $1) { self.isUserInstalled($0) == isUserInstalled } }
+        return source
+    }
 }
 
 extension FontSource {

@@ -48,6 +48,9 @@ public struct ColorOutlines: Sendable {
         return paintOffset(b, Int(glyph)) != nil || layers(b, Int(glyph)) != nil
     }
 
+    /// Whether a glyph is painted with gradients, transforms and the like, and isn't just a stack of plain shapes.
+    func isPainted(_ glyph: UInt32) -> Bool { paintOffset(FontBytes(face.data.span.bytes, end: end), Int(glyph)) != nil }
+
     /// Where the root paint of a glyph is.
     private func paintOffset(_ b: borrowing FontBytes, _ glyph: Int) -> Int? {
         guard b.u16(at) >= 1, b.u32(at &+ 14) != 0 else { return nil }
@@ -244,5 +247,38 @@ public struct ColorOutlines: Sendable {
         sink.push(t)
         paint(b, p &+ u24(b, p &+ 1), &walk, &outliner, &sink)
         sink.popTransform()
+    }
+}
+
+/// Tells how the glyphs of a font are coloured, without drawing them.
+public struct GlyphColors: Sendable {
+    public enum Kind: Sendable {
+        /// Plain shapes on top of each other, each in one colour of the font's palette.
+        case layers
+        /// Shapes filled with gradients, moved and mixed.
+        case paint
+        case svg
+        /// A picture for each of a few sizes.
+        case bitmap
+    }
+    private let face: FontFace, outlines: ColorOutlines?, documents: SVGGlyphs?, strikes: BitmapStrikes?
+
+    /// `nil` if everything in the font is drawn in the colour of the text.
+    public init?(_ face: FontFace) {
+        self.face = face
+        outlines = ColorOutlines(face, palette: []); documents = SVGGlyphs(face); strikes = BitmapStrikes(face)
+        if outlines == nil, documents == nil, strikes == nil { return nil }
+    }
+
+    /// `nil` for glyphs without colours of their own.
+    public func kind(of glyph: UInt32) -> Kind? {
+        if let outlines, outlines.contains(glyph) { return outlines.isPainted(glyph) ? .paint : .layers }
+        if let documents, documents.contains(glyph) { return .svg }
+        return strikes?.bitmap(for: glyph, in: face) == nil ? nil : .bitmap
+    }
+
+    /// How many pixels per em the picture has that is used for a glyph at `ppem`. `nil` if the glyph isn't a picture.
+    public func pictureSize(of glyph: UInt32, ppem: Float) -> Int? {
+        strikes?.bitmap(for: glyph, ppem: max(1, Int(ppem.rounded(.up))), in: face)?.yPPEM
     }
 }

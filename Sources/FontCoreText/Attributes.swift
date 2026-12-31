@@ -196,7 +196,14 @@ public func CTParagraphStyleCreate(_ settings: [CTParagraphStyleSetting]? = nil,
     }
     return CTParagraphStyle(s, alignment, mode, bounds)
 }
-public func CTParagraphStyleCreateCopy(_ style: CTParagraphStyle) -> CTParagraphStyle { style }
+public func CTParagraphStyleCreateCopy(_ style: CTParagraphStyle) -> CTParagraphStyle {
+    let copy = CTParagraphStyle(style.style, style.alignment, style.lineBreakMode, style.lineBounds)
+    CTParagraphStyleSetCompositionLanguage(copy, CTParagraphStyleGetCompositionLanguage(style))
+    return copy
+}
+/// Whose rules the paragraph's punctuation is set by. This changes the style itself, for all who have it. The value is only kept: lines look the same with each.
+public func CTParagraphStyleSetCompositionLanguage(_ style: CTParagraphStyle, _ language: CTCompositionLanguage) { style.composition.withLock { $0 = language } }
+public func CTParagraphStyleGetCompositionLanguage(_ style: CTParagraphStyle) -> CTCompositionLanguage { style.composition.withLock { $0 } }
 /// The value of a setting, in the type that suits it.
 public func CTParagraphStyleGetValueForSpecifier(_ style: CTParagraphStyle, _ spec: CTParagraphStyleSpecifier) -> Any { style.value(spec) }
 /// Puts the value into `value` if it has the right type, and says whether it did.

@@ -54,6 +54,44 @@ private func shape(_ text: String, _ d: FontDesign, _ features: [FontFeature] = 
         #expect(try shape("sss", d) == "s.02 s s" && shape("q", d) == "q r" && shape("arb", d) == "a b")
     }
 
+    @Test func `glyphs that a feature has something for`() throws {
+        let d = try design("""
+            feature liga { sub f i by f_i; sub f f i by f_f_i; } liga;
+            feature smcp { sub [a - c] by [a.sc b.sc c.sc]; } smcp;
+            feature vert { sub a by a.alt; } vert;
+            """)
+        let face = ShapingFace(try FontFace(data: d.build())), names = GlyphNames(face.font)
+        func glyph(_ c: Unicode.Scalar) -> GlyphID { GlyphID(rawValue: face.glyph(for: c.value)) }
+        func changed(_ f: FontFeature) -> [String] { var all: [String] = []; face.glyphs(changedBy: f).forEach { all.append(names[$0.rawValue]) }; return all }
+        #expect(changed("smcp") == ["a", "b", "c"] && changed("liga") == ["f"] && changed("onum").isEmpty && changed(FontFeature("smcp", 0)).isEmpty)
+        #expect(face.verticalForms(of: [glyph("a"), glyph("b")]).map { names[$0.rawValue] } == ["a.alt", "b"])
+
+        var set = GlyphSet(glyphCount: 130)
+        for g in [0, 64, 129, 130, 70000] as [UInt32] { set.insert(GlyphID(rawValue: g)) }
+        #expect(set.count == 3 && set.contains(GlyphID(rawValue: 129)) && !set.contains(GlyphID(rawValue: 130)) && set.first == GlyphID(rawValue: 0))
+        #expect(set == GlyphSet(glyphCount: 130) { [0, 64, 129].contains($0.rawValue) } && GlyphSet(glyphCount: 0).isEmpty)
+    }
+
+    @Test func `glyphs that somebody chose`() throws {
+        let d = try design("feature liga { sub f i by f_i; sub f a.alt by f_f_i; } liga;"), face = ShapingFace(try FontFace(data: d.build())), names = GlyphNames(face.font)
+        let other = (0..<UInt32(face.glyphCount)).first { names[$0] == "a.alt" }!
+        func shape(_ text: String, _ chosen: [Int]) -> [String] {
+            var b = ShapeBuffer()
+            b.clusterLevel = .characters
+            // What was chosen for an earlier text is forgotten.
+            b.add(scalar: 98, cluster: 0, glyph: GlyphID(rawValue: other)); b.clear(); b.clusterLevel = .characters
+            for (i, c) in text.unicodeScalars.enumerated() {
+                if chosen.contains(i) { b.add(scalar: c.value, cluster: UInt32(i), glyph: GlyphID(rawValue: other)) } else { b.add(scalar: c.value, cluster: UInt32(i)) }
+            }
+            b.guessSegmentProperties()
+            b.shape(with: ShapingFont(face))
+            return b.infos.indices.map { names[b.infos[$0].codepoint] }
+        }
+        #expect(shape("bib", []) == ["b", "i", "b"] && shape("bib", [1]) == ["b", "a.alt", "b"])
+        // The font's rules are about the glyph, not the character.
+        #expect(shape("fi", []) == ["f_i"] && shape("fi", [1]) == ["f_f_i"])
+    }
+
     @Test func `positions and marks`() throws {
         let d = try design("""
             markClass acute <anchor 0 500> @TOP; markClass cedilla <anchor 0 0> @BOTTOM;

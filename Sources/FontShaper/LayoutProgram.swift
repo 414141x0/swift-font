@@ -260,7 +260,7 @@ struct LayoutCompiler: ~Copyable {
 
     /// Calls `body(glyph, coverageIndex)`.
     @inline(__always)
-    private static func forEachCovered(_ b: borrowing FontBytes, _ at: Int, _ body: (Int, Int) -> Void) {
+    static func forEachCovered(_ b: borrowing FontBytes, _ at: Int, _ body: (Int, Int) -> Void) {
         let n = b.u16(at &+ 2)
         switch b.u16(at) {
         case 1:

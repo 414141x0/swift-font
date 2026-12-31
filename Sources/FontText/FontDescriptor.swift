@@ -61,6 +61,10 @@ public struct FontDescriptor: Equatable, Sendable {
     /// Languages that the font has to have all characters for.
     public var languages: [LanguageTag] = []
     public var characters: CharacterCoverage?
+    /// What a text is written in that doesn't say so itself. It decides which fonts help out.
+    public var language = LanguageTag.none
+    /// The font itself, for descriptors of fonts that aren't in any source. Nobody else will find it.
+    package var own: OwnFace?
     /// Which font of a source this describes, for descriptors that were found.
     public package(set) var index: Int?
 
@@ -81,9 +85,16 @@ public struct FontDescriptor: Equatable, Sendable {
         self.index = index
     }
 
+    /// Describes a font that was read from memory.
+    public init(_ face: ShapingFace) {
+        let f = FontDescription(face.font)
+        name = f.postScriptName.isEmpty ? f.fullName : f.postScriptName
+        own = OwnFace(face)
+    }
+
     // Copies with changes, which can be chained.
     public func with(_ change: (inout FontDescriptor) -> Void) -> FontDescriptor { var d = self; change(&d); return d }
-    public func withFamily(_ family: String) -> FontDescriptor { with { $0.family = family; $0.name = nil; $0.index = nil } }
+    public func withFamily(_ family: String) -> FontDescriptor { with { $0.family = family; $0.name = nil; $0.index = nil; $0.own = nil } }
     /// `mask` says which traits to change; the others stay as they are.
     public func withTraits(_ traits: FontTraits, mask: FontTraits) -> FontDescriptor {
         with {
@@ -128,6 +139,7 @@ public struct FontDescriptor: Equatable, Sendable {
 
     /// Descriptors of all fonts that have everything asked for.
     public func matches(in source: FontSource) -> [FontDescriptor] {
+        if own != nil { return [self] }
         let library = source.library()
         var out: [FontDescriptor] = []
         for i in library.fonts.indices where accepts(library.fonts[i], i, source) {
@@ -141,14 +153,16 @@ public struct FontDescriptor: Equatable, Sendable {
     /// The font that comes closest, and what to do to it.
     func match(in source: FontSource) -> FontMatch? {
         let library = source.library()
-        if let index, index < library.fonts.count, library.fonts[index].isDrawable { return finish(library.match(among: [index], query)) }
+        if let index, index < library.fonts.count, library.fonts[index].isDrawable {
+            let m = library.match(among: [index], query)
+            return traits.isDisjoint(with: [.bold, .condensed, .expanded]) ? settle(m) : finish(m)
+        }
         if let name {
             if let i = library.index(named: name) {
                 // The name says it all; asking for a bold version would make one up.
                 let isItalic = library.fonts[i].isItalic || traits.contains(.italic)
-                var m = library.match(among: [i], FontQuery(weight: weight ?? 400, width: width ?? 100, isItalic: isItalic))
-                m?.axes.removeAll { weight == nil && $0.tag == .wght || width == nil && $0.tag == .wdth }
-                return finish(m)
+                let m = library.match(among: [i], FontQuery(weight: weight ?? 400, width: width ?? 100, isItalic: isItalic))
+                return settle(m)
             }
             if let m = library.resolve(family: name, query) { return finish(m) }
         }
@@ -160,6 +174,12 @@ public struct FontDescriptor: Equatable, Sendable {
         let all = matches(in: source).compactMap { $0.index }
         return finish(library.match(among: all, query))
     }
+    /// The same for a font that was chosen by itself: it stays where it is on the axes that nothing is said about.
+    fileprivate func settle(_ m: FontMatch?) -> FontMatch? {
+        var m = m
+        m?.axes.removeAll { weight == nil && $0.tag == .wght || width == nil && $0.tag == .wdth }
+        return finish(m)
+    }
     private func finish(_ m: FontMatch?) -> FontMatch? {
         guard var m else { return nil }
         for v in variation { m.axes.removeAll { $0.tag == v.tag }; m.axes.append(v) }
@@ -167,19 +187,41 @@ public struct FontDescriptor: Equatable, Sendable {
     }
 }
 
+/// A font that only its descriptors know.
+package struct OwnFace: Equatable, Sendable {
+    package let face: ShapingFace
+    package init(_ face: ShapingFace) { self.face = face }
+    package static func == (a: OwnFace, b: OwnFace) -> Bool { a.face === b.face }
+
+    /// Where on its axes the font comes closest to a query, and what has to be made up.
+    func match(_ d: FontDescriptor) -> FontMatch? {
+        var library = FontLibrary()
+        let index = library.add(FontDescription(face.font))
+        return d.settle(library.match(among: [index], d.query))
+    }
+}
+
 extension Font {
     /// The font that comes closest to a description, or `nil` if there is none of that name.
     public init?(_ descriptor: FontDescriptor, size: Float? = nil, matrix: AffineTransform2D? = nil, in source: FontSource) {
-        guard let match = descriptor.match(in: source) ?? descriptor.cascade.lazy.compactMap({ $0.match(in: source) }).first, var face = source.load(match) else { return nil }
-        let size = size ?? descriptor.size ?? 12, query = descriptor.query
-        var d = descriptor
-        d.index = match.index
+        let size = size ?? descriptor.size ?? 12, language = descriptor.language
+        var query = descriptor.query
+        var d = descriptor, match: FontMatch, face: TextFont
+        if let own = descriptor.own {
+            guard let m = own.match(descriptor) else { return nil }
+            match = m; face = TextFont(own.face, axes: m.axes.map { ($0.tag, $0.value) }, style: m.style)
+        } else {
+            guard let m = descriptor.match(in: source) ?? descriptor.cascade.lazy.compactMap({ $0.match(in: source) }).first, let found = source.load(m) else { return nil }
+            match = m; face = found
+            d.index = match.index
+            d.name = source.library().fonts[match.index].postScriptName
+        }
         d.variation = match.axes
-        d.name = source.library().fonts[match.index].postScriptName
+        query.isSerif = face.hasSerifs
         if face.adaptsToSize { face = TextFont(face.shaping.face, axes: Font.axes(face.shaping.face, match.axes, size), style: match.style, pointSize: size) }
         let others = descriptor.cascade.compactMap { $0.match(in: source).flatMap(source.load) }
         var fallback: (@Sendable (FallbackRequest) -> TextFont?)?
-        if let f = source.fallback { fallback = { f($0, query) } }
+        if let f = source.fallback { fallback = { [query] in f($0.language.isEmpty ? $0.with(language) : $0, query) } }
         self.init(face, size: size, matrix: matrix ?? descriptor.matrix ?? .identity, descriptor: d, fallbacks: others, fallback: fallback)
     }
     /// A font by its PostScript, full or family name.
@@ -209,11 +251,11 @@ public struct FontCollection: Sendable {
 
     public func descriptors(family: String? = nil) -> [FontDescriptor] {
         var out: [FontDescriptor] = [], seen: Set<Int> = [], names: Set<FamilyName> = []
-        for e in exclusions { for d in e.matches(in: source) { seen.insert(d.index!) } }
+        for e in exclusions { for d in e.matches(in: source) { if let i = d.index { seen.insert(i) } } }
         for q in queries ?? [FontDescriptor()] {
             var q = q
             if let family { if let old = q.family, FamilyName(old) != FamilyName(family) { continue }; q.family = family }
-            for d in q.matches(in: source) where seen.insert(d.index!).inserted {
+            for d in q.matches(in: source) where d.index.map({ seen.insert($0).inserted }) ?? true {
                 if removesDuplicates, let n = d.name, !names.insert(FamilyName(n)).inserted { continue }
                 out.append(d)
             }

@@ -312,6 +312,34 @@ public struct Font: Sendable, Equatable {
         }
         return self
     }
+    /// The font for the beginning of a text, and how many of its scalars that font can show. This is the font itself as long as it has the first character, and
+    /// otherwise the one that takes its place, from `source` if there is one. `nil` if no font has the character.
+    public func font(forStartOf text: [Unicode.Scalar], language: LanguageTag = .none, in source: FontSource? = nil) -> (font: Font, count: Int)? {
+        if text.isEmpty { return (self, 0) }
+        let scalars = text.map { $0.value }, starts = TextSegmentation.boundaries(in: scalars.span, .grapheme)
+        func end(of i: Int) -> Int { var k = i &+ 1; while k < scalars.count, !starts[k].contains(.grapheme) { k &+= 1 }; return k }
+        var fonts = cascade, language = language
+        if language.isEmpty { language = descriptor.language }
+        if let source {
+            var query = descriptor.query
+            query.isSerif = face.hasSerifs
+            fonts.fallback = nil
+            if let f = source.fallback { fonts.fallback = { [query] in f($0, query) } }
+        }
+        let first = 0..<end(of: 0), script = ScriptItemizer.runs(in: scalars.span).first?.script ?? .common
+        // What can't be seen can be in any font.
+        let chosen = fonts.font(for: scalars.span, first, script: script, language: language) ?? face
+        var count = 0
+        while count < scalars.count {
+            let next = end(of: count)
+            guard chosen.covers(scalars.span, count..<next) else { break }
+            count = next
+        }
+        // A font with only the letter is better than none, if its marks are nowhere.
+        if count == 0 { while count < first.upperBound, chosen.covers(scalars[count]) { count &+= 1 } }
+        if count == 0 { return nil }
+        return (chosen === face ? self : Font(chosen, size: size, matrix: matrix, descriptor: FontDescriptor(), fallback: cascade.fallback), count)
+    }
     private func scriptOf(_ c: UInt32) -> Script { ScriptItemizer.runs(in: [c].span).first?.script ?? .common }
 
     // MARK: - Glyphs
@@ -327,9 +355,20 @@ public struct Font: Sendable, Equatable {
 
     /// How far each glyph moves the pen. Text needs shaping, which changes these: use `Line` for it.
     public func advances(of glyphs: [GlyphID], vertical: Bool = false) -> [Float] {
-        let k = scale * (vertical ? -1 : matrix.xx)
-        return glyphs.map { Float(vertical ? face.shaping.verticalAdvance(of: $0.rawValue) : face.shaping.horizontalAdvance(of: $0.rawValue)) * k }
+        if !vertical { let k = scale * matrix.xx; return glyphs.map { Float(face.shaping.horizontalAdvance(of: $0.rawValue)) * k } }
+        let square = verticalExtent
+        return glyphs.map {
+            guard let square else { return -Float(face.shaping.verticalAdvance(of: $0.rawValue)) * scale }
+            return isBlank($0) ? Float(face.shaping.horizontalAdvance(of: $0.rawValue)) * scale : square.top - square.bottom
+        }
     }
+    /// How much of a vertical line each glyph takes in a font that says nothing about vertical lines. `nil` if it does.
+    private var verticalExtent: (top: Float, bottom: Float)? {
+        if file.hasTable(.vmtx) { return nil }
+        let at = file.offset(of: .os2, atLeast: 72), top = Float(file.bytes.i16(at &+ 68)) * scale, bottom = Float(file.bytes.i16(at &+ 70)) * scale
+        return at != 0 && top > bottom ? (top, bottom) : (ascent, -descent)
+    }
+    private func isBlank(_ glyph: GlyphID) -> Bool { face.shaping.extents(of: glyph.rawValue).map { $0.width == 0 && $0.height == 0 } ?? true }
     /// Boxes around the ink, with y up.
     public func bounds(of glyphs: [GlyphID]) -> [Rect2D] {
         let low = face.shaping.face.pictureLowering * size
@@ -341,10 +380,34 @@ public struct Font: Sendable, Equatable {
     }
     /// From a glyph's origin in horizontal text to that in vertical text.
     public func verticalTranslations(of glyphs: [GlyphID]) -> [Point2D] {
-        glyphs.map { let o = face.shaping.verticalOrigin(of: $0.rawValue); return Point2D(x: Float(-o.x) * scale, y: Float(-o.y) * scale) }
+        let square = verticalExtent
+        return glyphs.map {
+            if let square { return isBlank($0) ? .zero : Point2D(x: Float(face.shaping.horizontalAdvance(of: $0.rawValue)) * -0.5 * scale, y: -square.top) }
+            let o = face.shaping.verticalOrigin(of: $0.rawValue)
+            return Point2D(x: Float(-o.x) * scale, y: Float(-o.y) * scale)
+        }
     }
     /// Where a caret can stand inside a ligature.
     public func ligatureCarets(of glyph: GlyphID) -> [Float] { face.shaping.ligatureCarets(of: glyph.rawValue).map { Float($0) * scale } }
+
+    /// The forms of glyphs for vertical lines. Those without one stay as they are.
+    public func verticalForms(of glyphs: [GlyphID]) -> [GlyphID] { face.shaping.face.verticalForms(of: glyphs) }
+    /// The glyphs that a setting of a feature can begin to change something at, such as the letters that have a small capital.
+    public func glyphs(changedBy feature: FontFeature) -> GlyphSet { face.shaping.face.glyphs(changedBy: feature) }
+
+    // MARK: - Colour
+
+    /// How a glyph is coloured, or `nil` if it is drawn in the colour of the text.
+    public func color(of glyph: GlyphID) -> GlyphColors.Kind? { face.hasColor ? GlyphColors(file)?.kind(of: glyph.rawValue) : nil }
+    /// All glyphs that have colours of their own.
+    public var colorGlyphs: GlyphSet {
+        guard face.hasColor, let colors = GlyphColors(file) else { return GlyphSet(glyphCount: glyphCount) }
+        return GlyphSet(glyphCount: glyphCount) { colors.kind(of: $0.rawValue) != nil }
+    }
+    /// Pixels per em of the picture that shows a glyph on a screen with so many pixels per point. `nil` for glyphs that aren't pictures.
+    public func pictureSize(of glyph: GlyphID, pixelsPerPoint: Float = 1) -> Int? {
+        face.hasColor ? GlyphColors(file)?.pictureSize(of: glyph.rawValue, ppem: size * pixelsPerPoint) : nil
+    }
 
     /// The outline of a glyph in points, with y up. `nil` for glyphs that are pictures or empty.
     public func path(of glyph: GlyphID) -> Path? {

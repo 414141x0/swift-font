@@ -8,21 +8,24 @@ out=$(mktemp -d)
 trap "rm -rf '$out'" EXIT
 export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
 flags=(-O -wmo -package-name SwiftFont -parse-as-library -swift-version 6 -enable-experimental-feature Embedded
-       -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out -I $root/.build/checkouts/swift-parallel/Sources/CParallel)
+       -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out -I $root/.build/checkouts/swift-parallel/Sources/CParallel -I $root/.build/checkouts/swift-sync/Sources/CSync/include)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages $root/.build/checkouts $root:h)
-targets=(SIMDKit Parallel GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
+targets=(Sync SIMDKit Parallel GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
 failed=0
 for m in $targets; do
+    # `Sync` has what the others needn't say, and an audit of its own.
+    own=(); if [[ $m == Sync ]] own=(-Xfrontend -target-cpu -Xfrontend apple-m1 -enable-upcoming-feature InternalImportsByDefault
+        -enable-experimental-feature RawLayout -enable-experimental-feature StaticExclusiveOnly -enable-experimental-feature BuiltinModule -enable-experimental-feature Extern)
     sources=($root/Sources/$m(N) $^packages/*/Sources/$m(N))
-    if $swiftc $flags -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
+    if $swiftc $flags $own -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
         -emit-object -o $out/$m.o $sources[1]/**/*.swift 2> $out/log; then
         print "$m: ok ($(stat -f %z $out/$m.o) bytes)"
     else
         print "$m: FAILED"; grep -E "error:|warning:|Stack dump" -A3 $out/log | head -40 || tail -20 $out/log; failed=1
     fi
-    # Comments may use the word.
-    if sed 's,//.*,,' $sources[1]/**/*.swift | grep -nE '(^|[^a-zA-Z])(unsafe|@safe|@unchecked)([^a-zA-Z]|$)|Unsafe[A-Z][a-zA-Z]*Pointer'; then
+    # Comments may use the word. `Sync` is the one module that has to.
+    if [[ $m != Sync ]] && sed 's,//.*,,' $sources[1]/**/*.swift | grep -nE '(^|[^a-zA-Z])(unsafe|@safe|@unchecked)([^a-zA-Z]|$)|Unsafe[A-Z][a-zA-Z]*Pointer'; then
         print "$m: contains unsafe code"; failed=1
     fi
 done

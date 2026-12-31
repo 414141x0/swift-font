@@ -1,6 +1,8 @@
 // FontCoreText/Constants.swift
 // The names of attributes and options, with the values that Core Text gives them.
 
+import FontCore
+
 public let kCTFontCopyrightNameKey = "CTFontCopyrightName"
 public let kCTFontFamilyNameKey = "CTFontFamilyName"
 public let kCTFontSubFamilyNameKey = "CTFontSubFamilyName"
@@ -127,6 +129,82 @@ public let kCTAdaptiveImageProviderAttributeName = "CTAdaptiveImageProvider"
 public let kCTTabColumnTerminatorsAttributeName = "NSTabColumnTerminatorsAttributeName"
 public let kCTTypesetterOptionAllowUnboundedLayout = "CTTypesetterOptionAllowUnboundedLayout"
 public let kCTTypesetterOptionForcedEmbeddingLevel = "CTTypesetterOptionForcedEmbeddingLevel"
+
+// MARK: - What browsers ask for
+//
+// These aren't in Apple's headers, but WebKit is built on them.
+
+public let kCTFontPostScriptNameAttribute = "NSCTFontPostScriptNameAttribute"
+public let kCTFontReferenceURLAttribute = "NSCTFontReferenceURLAttribute"
+public let kCTFontUserInstalledAttribute = "NSCTFontUserInstalledAttribute"
+public let kCTFontFallbackOptionAttribute = "NSCTFontFallbackOptionAttribute"
+/// These two are for reading only: they are what a font has, not what one is looked for by.
+public let kCTFontCSSWeightAttribute = "CTFontCSSWeightAttribute", kCTFontCSSWidthAttribute = "CTFontCSSWidthAttribute"
+public let kCTFrameMaximumNumberOfLinesAttributeName = "CTFrameMaximumNumberOfLines"
+
+// Only names so far: descriptors don't mind them, and fonts look the same with and without them.
+public let kCTFontPaletteAttribute = "CTFontPaletteAttribute", kCTFontPaletteColorsAttribute = "CTFontPaletteColorsAttribute"
+public let kCTFontTrackAttribute = "NSCTFontTrackAttribute", kCTFontUnscaledTrackingAttribute = "NSCTFontUnscaledTrackingAttribute"
+public let kCTFontGradeTrait = "NSCTFontGradeTrait", kCTFontIgnoreLegibilityWeightAttribute = "CTFontIgnoreLegibilityWeightAttribute"
+
+public let kCTFontCSSFamilySerif = "serif", kCTFontCSSFamilySansSerif = "sans-serif", kCTFontCSSFamilyCursive = "cursive", kCTFontCSSFamilyFantasy = "fantasy"
+public let kCTFontCSSFamilyMonospace = "monospace", kCTFontCSSFamilySystemUI = "system-ui"
+
+public let kCTFontWeightUltraLight = -0.8, kCTFontWeightThin = -0.6, kCTFontWeightLight = -0.4, kCTFontWeightRegular = 0.0, kCTFontWeightMedium = 0.23
+public let kCTFontWeightSemibold = 0.3, kCTFontWeightBold = 0.4, kCTFontWeightHeavy = 0.56, kCTFontWeightBlack = 0.62
+public let kCTFontWidthUltraCompressed = -0.5, kCTFontWidthExtraCompressed = -0.4, kCTFontWidthCompressed = -0.3, kCTFontWidthExtraCondensed = -0.3
+public let kCTFontWidthCondensed = -0.2, kCTFontWidthSemiCondensed = -0.1, kCTFontWidthStandard = 0.0, kCTFontWidthSemiExpanded = 0.1
+public let kCTFontWidthExpanded = 0.2, kCTFontWidthExtraExpanded = 0.3
+
+public let kCTFontUIFontDesignTrait = "NSCTFontUIFontDesignTrait"
+public let kCTFontUIFontDesignDefault = "NSCTFontUIFontDesignDefault", kCTFontUIFontDesignSerif = "NSCTFontUIFontDesignSerif"
+public let kCTFontUIFontDesignRounded = "NSCTFontUIFontDesignRounded", kCTFontUIFontDesignMonospaced = "NSCTFontUIFontDesignMonospaced"
+
+public let kCTFontDescriptorTextStyleAttribute = "NSCTFontUIUsageAttribute"
+public let kCTFontDescriptorTextStyleEmphasized = "CTFontEmphasizedUsage"
+public let kCTFontTextStylePlatformAttribute = "NSCTFontTextStylePlatformAttribute"
+public let kCTFontSizeCategoryAttribute = "NSCTFontSizeCategoryAttribute"
+public let kCTUIFontTextStyleBody = "UICTFontTextStyleBody", kCTUIFontTextStyleHeadline = "UICTFontTextStyleHeadline", kCTUIFontTextStyleSubhead = "UICTFontTextStyleSubhead"
+public let kCTUIFontTextStyleFootnote = "UICTFontTextStyleFootnote", kCTUIFontTextStyleCaption1 = "UICTFontTextStyleCaption1", kCTUIFontTextStyleCaption2 = "UICTFontTextStyleCaption2"
+public let kCTUIFontTextStyleTitle0 = "UICTFontTextStyleTitle0", kCTUIFontTextStyleTitle1 = "UICTFontTextStyleTitle1", kCTUIFontTextStyleTitle2 = "UICTFontTextStyleTitle2"
+public let kCTUIFontTextStyleTitle3 = "UICTFontTextStyleTitle3", kCTUIFontTextStyleTitle4 = "UICTFontTextStyleTitle4"
+public let kCTUIFontTextStyleShortHeadline = "UICTFontTextStyleShortHeadline", kCTUIFontTextStyleShortBody = "UICTFontTextStyleShortBody"
+public let kCTUIFontTextStyleShortSubhead = "UICTFontTextStyleShortSubhead", kCTUIFontTextStyleShortFootnote = "UICTFontTextStyleShortFootnote"
+public let kCTUIFontTextStyleShortCaption1 = "UICTFontTextStyleShortCaption1", kCTUIFontTextStyleTallBody = "UICTFontTextStyleTallBody"
+public let kCTFontContentSizeCategoryXS = "UICTContentSizeCategoryXS", kCTFontContentSizeCategoryS = "UICTContentSizeCategoryS", kCTFontContentSizeCategoryM = "UICTContentSizeCategoryM"
+public let kCTFontContentSizeCategoryL = "UICTContentSizeCategoryL", kCTFontContentSizeCategoryXL = "UICTContentSizeCategoryXL", kCTFontContentSizeCategoryXXL = "UICTContentSizeCategoryXXL"
+public let kCTFontContentSizeCategoryXXXL = "UICTContentSizeCategoryXXXL", kCTFontContentSizeCategoryAccessibilityM = "UICTContentSizeCategoryAccessibilityM"
+public let kCTFontContentSizeCategoryAccessibilityL = "UICTContentSizeCategoryAccessibilityL", kCTFontContentSizeCategoryAccessibilityXL = "UICTContentSizeCategoryAccessibilityXL"
+public let kCTFontContentSizeCategoryAccessibilityXXL = "UICTContentSizeCategoryAccessibilityXXL"
+public let kCTFontContentSizeCategoryAccessibilityXXXL = "UICTContentSizeCategoryAccessibilityXXXL"
+
+// MARK: - Tables
+
+public let kCTFontTableBASE = Tag("BASE").rawValue, kCTFontTableCBDT = Tag("CBDT").rawValue, kCTFontTableCBLC = Tag("CBLC").rawValue
+public let kCTFontTableCFF = Tag("CFF ").rawValue, kCTFontTableCFF2 = Tag("CFF2").rawValue, kCTFontTableCOLR = Tag("COLR").rawValue
+public let kCTFontTableCPAL = Tag("CPAL").rawValue, kCTFontTableDSIG = Tag("DSIG").rawValue, kCTFontTableEBDT = Tag("EBDT").rawValue
+public let kCTFontTableEBLC = Tag("EBLC").rawValue, kCTFontTableEBSC = Tag("EBSC").rawValue, kCTFontTableGDEF = Tag("GDEF").rawValue
+public let kCTFontTableGPOS = Tag("GPOS").rawValue, kCTFontTableGSUB = Tag("GSUB").rawValue, kCTFontTableHVAR = Tag("HVAR").rawValue
+public let kCTFontTableJSTF = Tag("JSTF").rawValue, kCTFontTableLTSH = Tag("LTSH").rawValue, kCTFontTableMATH = Tag("MATH").rawValue
+public let kCTFontTableMERG = Tag("MERG").rawValue, kCTFontTableMVAR = Tag("MVAR").rawValue, kCTFontTableOS2 = Tag("OS/2").rawValue
+public let kCTFontTablePCLT = Tag("PCLT").rawValue, kCTFontTableSTAT = Tag("STAT").rawValue, kCTFontTableSVG = Tag("SVG ").rawValue
+public let kCTFontTableVDMX = Tag("VDMX").rawValue, kCTFontTableVORG = Tag("VORG").rawValue, kCTFontTableVVAR = Tag("VVAR").rawValue
+public let kCTFontTableZapf = Tag("Zapf").rawValue, kCTFontTableAcnt = Tag("acnt").rawValue, kCTFontTableAnkr = Tag("ankr").rawValue
+public let kCTFontTableAvar = Tag("avar").rawValue, kCTFontTableBdat = Tag("bdat").rawValue, kCTFontTableBhed = Tag("bhed").rawValue
+public let kCTFontTableBloc = Tag("bloc").rawValue, kCTFontTableBsln = Tag("bsln").rawValue, kCTFontTableCidg = Tag("cidg").rawValue
+public let kCTFontTableCmap = Tag("cmap").rawValue, kCTFontTableCvar = Tag("cvar").rawValue, kCTFontTableCvt = Tag("cvt ").rawValue
+public let kCTFontTableFdsc = Tag("fdsc").rawValue, kCTFontTableFeat = Tag("feat").rawValue, kCTFontTableFmtx = Tag("fmtx").rawValue
+public let kCTFontTableFond = Tag("fond").rawValue, kCTFontTableFpgm = Tag("fpgm").rawValue, kCTFontTableFvar = Tag("fvar").rawValue
+public let kCTFontTableGasp = Tag("gasp").rawValue, kCTFontTableGlyf = Tag("glyf").rawValue, kCTFontTableGvar = Tag("gvar").rawValue
+public let kCTFontTableHdmx = Tag("hdmx").rawValue, kCTFontTableHead = Tag("head").rawValue, kCTFontTableHhea = Tag("hhea").rawValue
+public let kCTFontTableHmtx = Tag("hmtx").rawValue, kCTFontTableHsty = Tag("hsty").rawValue, kCTFontTableJust = Tag("just").rawValue
+public let kCTFontTableKern = Tag("kern").rawValue, kCTFontTableKerx = Tag("kerx").rawValue, kCTFontTableLcar = Tag("lcar").rawValue
+public let kCTFontTableLoca = Tag("loca").rawValue, kCTFontTableLtag = Tag("ltag").rawValue, kCTFontTableMaxp = Tag("maxp").rawValue
+public let kCTFontTableMeta = Tag("meta").rawValue, kCTFontTableMort = Tag("mort").rawValue, kCTFontTableMorx = Tag("morx").rawValue
+public let kCTFontTableName = Tag("name").rawValue, kCTFontTableOpbd = Tag("opbd").rawValue, kCTFontTablePost = Tag("post").rawValue
+public let kCTFontTablePrep = Tag("prep").rawValue, kCTFontTableProp = Tag("prop").rawValue, kCTFontTableSbit = Tag("sbit").rawValue
+public let kCTFontTableSbix = Tag("sbix").rawValue, kCTFontTableTrak = Tag("trak").rawValue, kCTFontTableVhea = Tag("vhea").rawValue
+public let kCTFontTableVmtx = Tag("vmtx").rawValue, kCTFontTableXref = Tag("xref").rawValue
 
 // MARK: - Settings of `feat` tables
 

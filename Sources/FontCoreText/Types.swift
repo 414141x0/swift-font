@@ -11,21 +11,35 @@ import FontLayout
 import FontShaper
 import FontText
 import FontUnicode
+import Sync
+
+/// What Core Text keeps with a font besides the font itself.
+struct FontContext: Hashable, Sendable {
+    /// For fonts of the interface: what this one is for.
+    var use: InterfaceUse?
+    /// Where the fonts come from that help out.
+    var fallback = CTFontFallbackOption.default
+    var options: CTFontDescriptorOptions = []
+}
 
 public final class CTFont: Sendable, Hashable, CustomStringConvertible {
     /// The same font for use with the rest of SwiftFont.
     public let font: Font
     public let uiType: CTFontUIFontType
-    public init(_ font: Font, uiType: CTFontUIFontType = .none) { self.font = font; self.uiType = uiType }
-    public static func == (a: CTFont, b: CTFont) -> Bool { a === b || a.font == b.font }
+    let context: FontContext
+    public convenience init(_ font: Font, uiType: CTFontUIFontType = .none) { self.init(font, FontContext(use: InterfaceUse(uiType)), uiType) }
+    init(_ font: Font, _ context: FontContext, _ type: CTFontUIFontType? = nil) { self.font = font; self.context = context; uiType = type ?? context.use?.type ?? .none }
+    public static func == (a: CTFont, b: CTFont) -> Bool { a === b || a.font == b.font && a.context == b.context }
     public func hash(into h: inout Hasher) { h.combine(ObjectIdentifier(font.face)); h.combine(font.size) }
     public var description: String { "CTFont(\(font.postScriptName), \(font.size))" }
 }
 
 public final class CTFontDescriptor: Sendable, Hashable, CustomStringConvertible {
     public let descriptor: FontDescriptor
-    public init(_ d: FontDescriptor) { descriptor = d }
-    public static func == (a: CTFontDescriptor, b: CTFontDescriptor) -> Bool { a === b || a.descriptor == b.descriptor }
+    let context: FontContext
+    public convenience init(_ d: FontDescriptor) { self.init(d, FontContext()) }
+    init(_ d: FontDescriptor, _ c: FontContext) { descriptor = d; context = c }
+    public static func == (a: CTFontDescriptor, b: CTFontDescriptor) -> Bool { a === b || a.descriptor == b.descriptor && a.context == b.context }
     public func hash(into h: inout Hasher) { h.combine(descriptor.name); h.combine(descriptor.family); h.combine(descriptor.size) }
     public var description: String { "CTFontDescriptor(\(CTFontDescriptorCopyAttributes(self)))" }
 }
@@ -41,8 +55,11 @@ public final class CTParagraphStyle: Sendable, Hashable {
     let alignment: CTTextAlignment
     let lineBreakMode: CTLineBreakMode
     let lineBounds: CTLineBoundsOptions
+    /// The one thing about a style that can be changed.
+    let composition = Mutex(CTCompositionLanguage.unset)
     init(_ s: ParagraphStyle, _ a: CTTextAlignment, _ l: CTLineBreakMode, _ b: CTLineBoundsOptions) { style = s; alignment = a; lineBreakMode = l; lineBounds = b }
-    public static func == (a: CTParagraphStyle, b: CTParagraphStyle) -> Bool { a === b || a.style == b.style && a.alignment == b.alignment && a.lineBreakMode == b.lineBreakMode && a.lineBounds == b.lineBounds }
+    public static func == (a: CTParagraphStyle, b: CTParagraphStyle) -> Bool { a === b || a.style == b.style && a.alignment == b.alignment && a.lineBreakMode == b.lineBreakMode && a.lineBounds == b.lineBounds
+        && a.composition.withLock { $0 } == b.composition.withLock { $0 } }
     public func hash(into h: inout Hasher) { h.combine(alignment); h.combine(lineBreakMode); h.combine(style.firstLineIndent); h.combine(style.startIndent) }
 }
 
@@ -92,6 +109,7 @@ public struct CTFontOptions: OptionSet, Sendable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
     public static let preventAutoActivation = CTFontOptions(rawValue: 1), preventAutoDownload = CTFontOptions(rawValue: 2), preferSystemFont = CTFontOptions(rawValue: 4)
+    public static let systemUIFont = CTFontOptions(rawValue: 2)
 }
 public struct CTFontTableOptions: OptionSet, Sendable {
     public let rawValue: UInt32
@@ -99,6 +117,41 @@ public struct CTFontTableOptions: OptionSet, Sendable {
     public static let excludeSynthetic = CTFontTableOptions(rawValue: 1)
 }
 public typealias CTFontTableTag = UInt32
+public struct CTFontDescriptorOptions: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let systemUIFont = CTFontDescriptorOptions(rawValue: 2), preferAppleSystemFont = CTFontDescriptorOptions(rawValue: 4)
+}
+/// Where fonts may come from that take the place of another.
+public struct CTFontFallbackOption: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+    /// Those that came with the system, and those that somebody added.
+    public static let system = CTFontFallbackOption(rawValue: 1), userInstalled = CTFontFallbackOption(rawValue: 2)
+    public static let `default`: CTFontFallbackOption = [.system, .userInstalled]
+}
+public struct CTFontShapeOptions: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+    public static let withKerning = CTFontShapeOptions(rawValue: 1)
+    /// Letters and their marks become one glyph where the font has it, and invisible characters disappear.
+    public static let withClusterComposition = CTFontShapeOptions(rawValue: 2)
+    public static let rightToLeft = CTFontShapeOptions(rawValue: 4)
+}
+/// How glyphs are drawn, as far as it matters for how wide they are.
+public struct CGFontRenderingStyle: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let antialiasing = CGFontRenderingStyle(rawValue: 1), smoothing = CGFontRenderingStyle(rawValue: 2)
+    public static let subpixelPositioning = CGFontRenderingStyle(rawValue: 4), subpixelQuantization = CGFontRenderingStyle(rawValue: 8)
+}
+/// Whose rules a line of Chinese or Japanese is set by.
+public enum CTCompositionLanguage: UInt8, Sendable { case unset = 0, none, japanese, simplifiedChinese, traditionalChinese }
+/// The devices that text styles have sizes for.
+public enum CTFontTextStylePlatform: UInt32, Sendable {
+    case `default` = 0xFFFF_FFFF
+    case phone = 0, watch, tv, mac, macTouchBar, vision, visionLegacy
+}
 public struct CTFontCollectionCopyOptions: OptionSet, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -125,6 +178,7 @@ extension FontTraits {
     public static let traitItalic = FontTraits.italic, traitBold = FontTraits.bold, traitExpanded = FontTraits.expanded, traitCondensed = FontTraits.condensed
     public static let traitMonoSpace = FontTraits.monospaced, traitVertical = FontTraits.vertical, traitUIOptimized = FontTraits.optimizedForUI
     public static let traitColorGlyphs = FontTraits.colorGlyphs, traitComposite = FontTraits.composite, traitClassMask = FontTraits(rawValue: 15 << 28)
+    public static let traitTightLeading = FontTraits(rawValue: 1 << 15), traitEmphasized = FontTraits.bold
 }
 public let kCTFontClassMaskShift = 28
 public typealias CTFontStylisticClass = FontTraits
@@ -154,6 +208,8 @@ public struct CTRunStatus: OptionSet, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
     public static let rightToLeft = CTRunStatus(rawValue: 1), nonMonotonic = CTRunStatus(rawValue: 2), hasNonIdentityMatrix = CTRunStatus(rawValue: 4)
+    /// Some glyphs aren't where the pen is.
+    public static let hasOrigins = CTRunStatus(rawValue: 16)
 }
 public struct CTUnderlineStyle: OptionSet, Sendable {
     public let rawValue: Int32
@@ -169,7 +225,8 @@ public struct CTUnderlineStyleModifiers: OptionSet, Sendable {
 public enum CTFontUIFontType: UInt32, Sendable, CaseIterable {
     case none = 0xFFFF_FFFF
     case user = 0, userFixedPitch, system, emphasizedSystem, smallSystem, smallEmphasizedSystem, miniSystem, miniEmphasizedSystem, views, application, label, menuTitle, menuItem, menuItemMark
-    case menuItemCmdKey, windowTitle, pushButton, utilityWindowTitle, alertHeader, systemDetail, emphasizedSystemDetail, toolbar, smallToolbar, message, palette, toolTip, controlContent
+    case menuItemCmdKey, windowTitle, pushButton, utilityWindowTitle, alertHeader, systemDetail, emphasizedSystemDetail, toolbar, smallToolbar, message, palette, toolTip, controlContent, systemItalic
+    case systemThin = 102, systemLight, systemUltraLight, systemMedium, systemSemibold, systemBold, systemHeavy, systemBlack
 }
 
 // MARK: - Conversions

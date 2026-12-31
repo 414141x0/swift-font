@@ -13,6 +13,8 @@ public typealias CFString = String
 public typealias CFDictionary = [String: Any]
 public typealias CFData = [UInt8]
 public typealias CFCharacterSet = CharacterCoverage
+/// The glyphs of a font that have something in common.
+public typealias CFBitVector = GlyphSet
 
 public struct CFRange: Hashable, Sendable {
     public var location: CFIndex, length: CFIndex
@@ -22,13 +24,49 @@ public func CFRangeMake(_ location: CFIndex, _ length: CFIndex) -> CFRange { CFR
 
 public enum CFComparisonResult: Int, Sendable { case compareLessThan = -1, compareEqualTo, compareGreaterThan }
 
+public func CFBitVectorGetCount(_ v: CFBitVector) -> CFIndex { v.glyphCount }
+public func CFBitVectorGetBitAtIndex(_ v: CFBitVector, _ i: CFIndex) -> UInt32 { UInt32(exactly: i).map { v.contains(GlyphID(rawValue: $0)) } == true ? 1 : 0 }
+
 /// Stands for a value that isn't there.
 public struct CFNull: Hashable, Sendable { public init() {} }
 
-/// The path of a file.
-public struct CFURL: Hashable, Sendable {
+/// The path of a file, and maybe which part of it is meant.
+public struct CFURL: Hashable, Sendable, CustomStringConvertible {
     public let path: String
-    public init(fileURLWithPath path: String) { self.path = path }
+    public let fragment: String?
+    public init(fileURLWithPath path: String) { self.path = path; fragment = nil }
+    init(_ path: String, _ fragment: String) { self.path = path; self.fragment = fragment }
+    /// `nil` if it isn't the address of a file.
+    public init?(string: String) {
+        guard string.hasPrefix("file://") else { return nil }
+        let parts = string.dropFirst(7).split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let path = Self.decoded(parts[0]) else { return nil }
+        self.path = path; fragment = parts.count > 1 ? Self.decoded(parts[1]) : nil
+    }
+    public var absoluteString: String { "file://" + Self.encoded(path) + (fragment.map { "#" + Self.encoded($0) } ?? "") }
+    public var description: String { absoluteString }
+
+    private static func encoded(_ s: String) -> String {
+        let hex = Array("0123456789ABCDEF".utf8)
+        var out: [UInt8] = []
+        for b in s.utf8 {
+            switch b {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"), UInt8(ascii: "/"), UInt8(ascii: "="): out.append(b)
+            default: out += [UInt8(ascii: "%"), hex[Int(b >> 4)], hex[Int(b & 15)]]
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+    private static func decoded(_ s: Substring) -> String? {
+        let b = Array(s.utf8)
+        var out: [UInt8] = [], i = 0
+        while i < b.count {
+            if b[i] != UInt8(ascii: "%") { out.append(b[i]); i += 1; continue }
+            guard i + 2 < b.count, let v = UInt8(String(decoding: b[i + 1...i + 2], as: UTF8.self), radix: 16) else { return nil }
+            out.append(v); i += 3
+        }
+        return String(validating: out, as: UTF8.self)
+    }
 }
 public typealias URL = CFURL
 
@@ -54,6 +92,7 @@ public class CFAttributedString {
         runs = n == 0 ? [] : [(n, attributes ?? [:])]
     }
     public init(attributedString other: CFAttributedString) { string = other.string; runs = other.runs }
+    init(_ string: String, _ runs: [(end: Int, attributes: [Key: Any])]) { self.string = string; self.runs = runs }
 
     private func run(at i: Int) -> Int { partitionPoint(runs.count) { runs[$0].end <= i } }
     /// The attributes of a character, and all characters around it that got them together.

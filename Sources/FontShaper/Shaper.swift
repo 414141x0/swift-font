@@ -82,6 +82,7 @@ extension ShapeBuffer {
             }
         }
         normalize(plan, map, unicode)
+        if !chosen.isEmpty { useChosenGlyphs() }
 
         // Features.
         setFractionMasks(plan, target)
@@ -185,6 +186,13 @@ extension ShapeBuffer {
     }
 
     // MARK: - Characters
+
+    private mutating func useChosenGlyphs() {
+        for i in 0..<len {
+            let c = info[i], k = partitionPoint(chosen.count) { chosen[$0].cluster < c.cluster }
+            if k < chosen.count, chosen[k].cluster == c.cluster, chosen[k].scalar == c.codepoint { info[i].nominalGlyph = chosen[k].glyph }
+        }
+    }
 
     private mutating func insertLeadingCircle<U: UnicodeProvider>(_ map: borrowing CharacterMap.View, _ unicode: U) {
         guard options.contains(.beginningOfText), !options.contains(.doNotInsertDottedCircle), preCount == 0,

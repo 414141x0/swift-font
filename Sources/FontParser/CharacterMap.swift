@@ -112,12 +112,12 @@ public struct CharacterMap: Sendable {
                 last = end
             }
             return true
-        case 12:
+        case 12, 13:
             let n = b.u32(at &+ 12)
             guard n > 0, n <= (b.count &- at &- 16) / 12 else { return false }
             for i in 0..<n {
                 let r = at &+ 16 &+ i &* 12, first = b.u32(r), end = b.u32(r &+ 4)
-                if first <= last || end < first || end > 0x10FFFF || b.u32(r &+ 8) &+ end &- first >= 1 &<< 24 { return false }
+                if first <= last || end < first || end > 0x10FFFF || b.u32(r &+ 8) &+ (b.u16(at) == 13 ? 0 : end &- first) >= 1 &<< 24 { return false }
                 last = end
             }
             return true
@@ -127,9 +127,10 @@ public struct CharacterMap: Sendable {
     @usableFromInline @inline(never)
     static func search(_ b: borrowing FontBytes, _ at: Int, _ character: UInt32) -> UInt32 {
         let c = Int(character)
-        if b.u16(at) == 12 {
+        if b.u16(at) != 4 {
             let n = b.u32(at &+ 12), r = at &+ 16 &+ partitionPoint(n) { b.u32(at &+ 20 &+ $0 &* 12) < c } &* 12
-            return r < at &+ 16 &+ n &* 12 && b.u32(r) <= c ? UInt32(truncatingIfNeeded: b.u32(r &+ 8) &+ c &- b.u32(r)) : 0
+            // In format 13, all characters of a range look the same.
+            return r < at &+ 16 &+ n &* 12 && b.u32(r) <= c ? UInt32(truncatingIfNeeded: b.u32(r &+ 8) &+ (b.u16(at) == 13 ? 0 : c &- b.u32(r))) : 0
         }
         let n = b.u16(at &+ 6) / 2, i = partitionPoint(n) { b.u16(at &+ 14 &+ $0 &* 2) < c }, r = at &+ 16 &+ (n &+ i) &* 2
         guard i < n, b.u16(r) <= c else { return 0 }

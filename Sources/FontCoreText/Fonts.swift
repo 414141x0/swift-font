@@ -32,61 +32,63 @@ private func matrix(_ m: CGAffineTransform?) -> AffineTransform2D { m.map { Affi
 
 /// If there is no font of that name, one that looks as usual takes its place.
 public func CTFontCreateWithName(_ name: String, _ size: CGFloat, _ m: CGAffineTransform? = nil) -> CTFont {
-    let name = name
-    for t in CTFontUIFontType.allCases where t != .none && name == interfaceFontName(t) { return CTFont(interfaceFont(t, points(size)) ?? defaultFont.font, uiType: t) }
+    if let use = InterfaceUse(name: name) { return CTFontCreateWithFontDescriptor(CTFontDescriptor(use.descriptor, FontContext(use: use)), size, m) }
     return Font(name, size: points(size), in: .system).map { CTFont($0.with(matrix(m))) } ?? anyFont(points(size), matrix(m))
 }
 public func CTFontCreateWithNameAndOptions(_ name: String, _ size: CGFloat, _ m: CGAffineTransform?, _ options: CTFontOptions) -> CTFont { CTFontCreateWithName(name, size, m) }
 public func CTFontCreateWithFontDescriptor(_ descriptor: CTFontDescriptor, _ size: CGFloat, _ m: CGAffineTransform? = nil) -> CTFont {
-    let d = descriptor.descriptor, size = size > 0 ? Float(size) : d.size ?? 12
-    return Font(d, size: size, matrix: m.map { AffineTransform2D($0) }, in: .system).map { CTFont($0) } ?? anyFont(size, matrix(m))
+    let d = descriptor.descriptor, c = descriptor.context, size = size > 0 ? Float(size) : d.size ?? 12
+    return Font(d, size: size, matrix: m.map { AffineTransform2D($0) }, in: c.fallback.source).map { CTFont($0, c) } ?? anyFont(size, matrix(m))
 }
 public func CTFontCreateWithFontDescriptorAndOptions(_ descriptor: CTFontDescriptor, _ size: CGFloat, _ m: CGAffineTransform?, _ options: CTFontOptions) -> CTFont { CTFontCreateWithFontDescriptor(descriptor, size, m) }
 
-private func interfaceFontName(_ t: CTFontUIFontType) -> String {
-    switch t {
-    case .user: "Helvetica"
-    case .userFixedPitch: "Menlo-Regular"
-    case .emphasizedSystem, .smallEmphasizedSystem, .miniEmphasizedSystem, .windowTitle, .alertHeader, .emphasizedSystemDetail: ".SFNS-Bold"
-    default: ".SFNS-Regular"
+extension CTFontFallbackOption {
+    var source: FontSource {
+        if self == .default { return .system }
+        if self == .system || self == .userInstalled { return SystemFonts.shared.source(fallingBackToUserFonts: self == .userInstalled) }
+        var source = FontSource.system
+        source.fallback = nil
+        return source
     }
 }
-private func interfaceFont(_ t: CTFontUIFontType, _ size: Float) -> Font? {
-    switch t {
-    case .user: return Font("Helvetica", size: size, in: .system)
-    case .userFixedPitch: return Font("Menlo-Regular", size: size, in: .system)
-    default:
-        var d = FontDescriptor(family: "system-ui")
-        d.weight = interfaceFontName(t) == ".SFNS-Bold" ? 700 : 400
-        return Font(d, size: size, in: .system)
-    }
-}
-public func CTFontCreateUIFontForLanguage(_ uiType: CTFontUIFontType, _ size: CGFloat, _ language: String?) -> CTFont? {
-    let usual: Float = switch uiType {
-    case .user, .views, .controlContent: 12
-    case .userFixedPitch, .label, .smallToolbar: 10
-    case .smallSystem, .smallEmphasizedSystem, .utilityWindowTitle, .toolbar, .palette, .toolTip: 11
-    case .miniSystem, .miniEmphasizedSystem, .systemDetail, .emphasizedSystemDetail: 9
-    default: 13
-    }
-    if uiType == .none { return nil }
-    return interfaceFont(uiType, size > 0 ? Float(size) : usual).map { CTFont($0, uiType: uiType) }
-}
-/// Keeps the size if none is given.
+
+/// Keeps the size if none is given. An ordinary font stays the same whatever style is asked for, unless a font is named; a font of the interface becomes another.
 public func CTFontCreateCopyWithAttributes(_ font: CTFont, _ size: CGFloat, _ m: CGAffineTransform?, _ attributes: CTFontDescriptor?) -> CTFont {
     let size = size > 0 ? Float(size) : font.font.size, old = font.font
-    guard let new = attributes?.descriptor else { return CTFont(old.withSize(size, matrix: m.map { AffineTransform2D($0) }), uiType: font.uiType) }
-    if new.name != nil || new.family != nil || new.style != nil || new.weight != nil || !new.traits.isEmpty { return CTFontCreateWithFontDescriptor(attributes!, CGFloat(size), m) }
-    var f = old.withSize(size, matrix: m.map { AffineTransform2D($0) } ?? new.matrix)
+    guard let attributes else { return CTFont(old.withSize(size, matrix: m.map { AffineTransform2D($0) }), font.context, font.uiType) }
+    let new = attributes.descriptor, turn = m.map { AffineTransform2D($0) } ?? new.matrix
+    if new.own != nil || new.index != nil || new.name != nil || new.family != nil || new.style != nil {
+        return CTFontCreateWithFontDescriptor(new.size == Float(size) ? attributes : CTFontDescriptor(new, attributes.context), CGFloat(size), m)
+    }
+    var c = font.context
+    let isRestyled = c.use != nil && (new.weight != nil || new.width != nil || !new.traits.isEmpty)
+    if isRestyled || !new.cascade.isEmpty || !new.language.isEmpty || attributes.context.fallback != .default {
+        var d = font.described
+        if isRestyled {
+            let t = new.query
+            d.weight = t.weight; d.width = new.width ?? d.width; d.traits = new.traits
+            c.use = c.use?.with(weight: t.weight, isItalic: t.isItalic)
+        }
+        for v in new.variation { d = d.withVariation(v.tag, v.value) }
+        for f in new.features { d = d.withFeature(f) }
+        if !new.cascade.isEmpty { d.cascade = new.cascade }
+        if !new.language.isEmpty { d.language = new.language }
+        if attributes.context.fallback != .default { c.fallback = attributes.context.fallback }
+        if let f = Font(d, size: size, matrix: turn, in: c.fallback.source) { return CTFont(f, c) }
+    }
+    var f = old.withSize(size, matrix: turn)
     if !new.variation.isEmpty { f = f.withVariation(new.variation) }
     if !new.features.isEmpty { f = f.withFeatures(f.features.filter { o in !new.features.contains { $0.tag == o.tag } } + new.features) }
-    return CTFont(f)
+    return CTFont(f, c, font.uiType)
 }
 public func CTFontCreateCopyWithSymbolicTraits(_ font: CTFont, _ size: CGFloat, _ m: CGAffineTransform?, _ value: CTFontSymbolicTraits, _ mask: CTFontSymbolicTraits) -> CTFont? {
-    guard let f = font.font.withTraits(value, mask: mask, size: size > 0 ? Float(size) : nil, in: .system) else { return nil }
+    guard let f = font.font.withTraits(value, mask: mask, size: size > 0 ? Float(size) : nil, in: font.context.fallback.source) else { return nil }
     // Made-up styles aren't members of the family, and neither is one that is only similar.
     let all: CTFontSymbolicTraits = [.italic, .bold, .condensed, .expanded], wanted = font.font.traits.subtracting(mask).union(value.intersection(mask))
-    return f.face.shaping.style == SyntheticStyle() && f.traits.intersection(all) == wanted.intersection(all) ? CTFont(m.map { f.with(AffineTransform2D($0)) } ?? f) : nil
+    guard f.face.shaping.style == SyntheticStyle(), f.traits.intersection(all) == wanted.intersection(all) else { return nil }
+    var c = font.context
+    c.use = c.use?.with(weight: f.weight, isItalic: f.traits.contains(.italic))
+    return CTFont(m.map { f.with(AffineTransform2D($0)) } ?? f, c)
 }
 public func CTFontCreateCopyWithFamily(_ font: CTFont, _ size: CGFloat, _ m: CGAffineTransform?, _ family: String) -> CTFont? {
     var d = FontDescriptor(family: family)
@@ -110,13 +112,31 @@ extension Font {
 
 // MARK: - Asking fonts
 
-public func CTFontCopyFontDescriptor(_ font: CTFont) -> CTFontDescriptor {
-    var d = font.font.descriptor
-    d.name = font.font.postScriptName; d.size = font.font.size
-    if font.font.matrix != .identity { d.matrix = font.font.matrix }
-    return CTFontDescriptor(d)
+extension CTFont {
+    /// A description that leads back to this very font, wherever it came from.
+    var described: FontDescriptor {
+        var d = font.descriptor
+        d.size = font.size
+        if font.matrix != .identity { d.matrix = font.matrix }
+        if context.use != nil {
+            // Asked for by its use, so that another weight can be another file.
+            d.name = nil; d.index = nil; d.family = d.family ?? "system-ui"
+            d.weight = font.weight; d.width = font.width; d.traits = font.traits.intersection(.italic)
+            d.variation.removeAll { $0.tag == .wght || $0.tag == .wdth }
+            return d
+        }
+        d.name = font.postScriptName
+        if d.index == nil, d.own == nil {
+            let face = font.face.shaping.face
+            if let i = SystemFonts.shared.index(of: face) { d = d.at(i) } else { d.own = OwnFace(face) }
+        }
+        return d
+    }
 }
-public func CTFontCopyAttribute(_ font: CTFont, _ attribute: String) -> Any? { CTFontDescriptorCopyAttribute(CTFontCopyFontDescriptor(font), attribute) }
+public func CTFontCopyFontDescriptor(_ font: CTFont) -> CTFontDescriptor { CTFontDescriptor(font.described, font.context) }
+public func CTFontCopyAttribute(_ font: CTFont, _ attribute: String) -> Any? {
+    attribute == kCTFontNameAttribute ? font.font.postScriptName : CTFontDescriptorCopyAttribute(CTFontCopyFontDescriptor(font), attribute)
+}
 public func CTFontGetSize(_ font: CTFont) -> CGFloat { CGFloat(font.font.size) }
 public func CTFontGetMatrix(_ font: CTFont) -> CGAffineTransform { CGAffineTransform(font.font.matrix) }
 public func CTFontGetSymbolicTraits(_ font: CTFont) -> CTFontSymbolicTraits { font.font.traits }
@@ -176,6 +196,15 @@ public func CTFontCopyLocalizedName(_ font: CTFont, _ key: String, _ actualLangu
     actualLanguage = found.language.string
     return found.name
 }
+/// The glyph for a character, or 0. Characters that are blank in every font look like a space where a font doesn't have them.
+@inline(__always) func glyph(_ map: borrowing CharacterMap.View, _ c: UInt32) -> CGGlyph {
+    let g = map.glyph(c)
+    if g != 0 { return CGGlyph(truncatingIfNeeded: g) }
+    return switch c {
+    case 0x9, 0xA, 0xD, 0xA0, 0x2028, 0x2029: CGGlyph(truncatingIfNeeded: map.glyph(0x20))
+    default: 0
+    }
+}
 public func CTFontCopyLocalizedName(_ font: CTFont, _ key: String, _: Never? = nil) -> String? { var l: String?; return CTFontCopyLocalizedName(font, key, &l) }
 
 public func CTFontCopyCharacterSet(_ font: CTFont) -> CFCharacterSet { font.font.characters }
@@ -187,19 +216,20 @@ public func CTFontCopySupportedLanguages(_ font: CTFont) -> [String] { font.font
 /// One glyph for each UTF-16 unit; the second of a pair gets 0. Returns whether there were glyphs for all.
 @discardableResult
 public func CTFontGetGlyphsForCharacters(_ font: CTFont, _ characters: [UniChar], _ glyphs: inout [CGGlyph], _ count: CFIndex) -> Bool {
-    var all = true, i = 0
     let n = min(count, characters.count)
     while glyphs.count < n { glyphs.append(0) }
-    while i < n {
-        var c = UInt32(characters[i]), units = 1
-        if c & 0xFC00 == 0xD800, i + 1 < n, characters[i + 1] & 0xFC00 == 0xDC00 { c = 0x10000 + (c & 0x3FF) << 10 + UInt32(characters[i + 1] & 0x3FF); units = 2 }
-        let g = Unicode.Scalar(c).map { font.font.glyph(for: $0).rawValue } ?? 0
-        glyphs[i] = CGGlyph(truncatingIfNeeded: g)
-        if units == 2 { glyphs[i + 1] = 0 }
-        if g == 0 { all = false }
-        i += units
+    return font.font.face.shaping.face.withCharacterMap { map in
+        var all = true, i = 0
+        while i < n {
+            var c = UInt32(characters[i]), units = 1
+            if c & 0xFC00 == 0xD800, i + 1 < n, characters[i + 1] & 0xFC00 == 0xDC00 { c = 0x10000 + (c & 0x3FF) << 10 + UInt32(characters[i + 1] & 0x3FF); units = 2 }
+            glyphs[i] = glyph(map, c)
+            if glyphs[i] == 0 { all = false }
+            if units == 2 { glyphs[i + 1] = 0 }
+            i += units
+        }
+        return all
     }
-    return all
 }
 
 public func CTFontGetAscent(_ font: CTFont) -> CGFloat { CGFloat(font.font.ascent) }
@@ -216,7 +246,7 @@ public func CTFontGetXHeight(_ font: CTFont) -> CGFloat { CGFloat(font.font.xHei
 
 // MARK: - Glyphs
 
-private func ids(_ g: [CGGlyph], _ n: Int) -> [GlyphID] { g.prefix(n).map { GlyphID(rawValue: UInt32($0)) } }
+func ids(_ g: [CGGlyph], _ n: Int) -> [GlyphID] { g.prefix(n).map { GlyphID(rawValue: UInt32($0)) } }
 public func CTFontGetGlyphWithName(_ font: CTFont, _ glyphName: String) -> CGGlyph { CGGlyph(font.font.glyph(named: glyphName)?.rawValue ?? 0) }
 public func CTFontCopyNameForGlyph(_ font: CTFont, _ glyph: CGGlyph) -> String? { Int(glyph) < font.font.glyphCount ? font.font.name(of: GlyphID(rawValue: UInt32(glyph))) : nil }
 

@@ -59,7 +59,7 @@ let package = Package(
         ),
         .target(
             name: "FontShaper",
-            dependencies: ["FontCore", "FontUnicode", "FontParser", .product(name: "SIMDKit", package: "swift-simd")],
+            dependencies: ["FontCore", "FontUnicode", "FontParser", .product(name: "SIMDKit", package: "swift-simd"), .product(name: "Sync", package: "swift-sync")],
             swiftSettings: safeSettings
         ),
         .target(

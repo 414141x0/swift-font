@@ -51,8 +51,16 @@ public final class TextFont: Sendable {
         return covers(d.first) && (d.second == 0 || covers(d.second))
     }
 
+    /// Whether its letters have serifs, as far as the font says.
+    public var hasSerifs: Bool {
+        let font = shaping.face.font, at = font.offset(of: .os2, atLeast: 34), b = font.bytes
+        if at == 0 { return false }
+        let style = b.u8(at &+ 30)
+        return style != 0 ? style <= 5 || style == 7 : b.u8(at &+ 32) == 2 && 2...10 ~= b.u8(at &+ 33)
+    }
+
     /// Whether the font can draw a whole user-perceived character: every part of it, or parts put together.
-    func covers(_ scalars: Span<UInt32>, _ range: Range<Int>) -> Bool {
+    package func covers(_ scalars: Span<UInt32>, _ range: Range<Int>) -> Bool {
         var base: UInt32 = 0
         for i in range {
             let c = scalars[i]
@@ -77,6 +85,7 @@ public struct FallbackRequest: Sendable {
     public init(scalars: [UInt32], script: Script, language: LanguageTag = .none, prefersColor: Bool = false) {
         self.scalars = scalars; self.script = script; self.language = language; self.prefersColor = prefersColor
     }
+    package func with(_ language: LanguageTag) -> FallbackRequest { FallbackRequest(scalars: scalars, script: script, language: language, prefersColor: prefersColor) }
 }
 
 /// Which font draws what, by the numbers a shaper gives to fonts and styles. Texts ask for the same characters again and again, and looking through a system's
@@ -188,7 +197,7 @@ public struct FontCascade: Sendable {
     @inline(__always) static func isCell(_ c: UInt32) -> Bool { c &- 0x2500 < 0xA0 || c &- 0x2800 < 0x100 }
 
     /// Picks the font for the user-perceived character at `range`. Nothing if it is to be the one that drew what is before.
-    func font(
+    package func font(
         for scalars: Span<UInt32>, _ range: Range<Int>, script: Script, language: LanguageTag
     ) -> TextFont? {
         let c = scalars[range.lowerBound]

@@ -198,7 +198,7 @@ extension ShapeBuffer {
 
     mutating func normalize<U: UnicodeProvider>(_ plan: ShapePlan, _ map: borrowing CharacterMap.View, _ unicode: U) {
         guard len > 0 else { return }
-        let mode = plan.kind.normalization
+        let mode = options.contains(.doNotCompose) ? .none : plan.kind.normalization
         let always = mode == .none, might = mode != .composedAlways
         var allSimple = true
         let count = len

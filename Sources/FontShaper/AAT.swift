@@ -468,30 +468,66 @@ extension AATProgram {
         return language[i] == 0 || language[i] == 0x2D
     }
 
+    /// The setting of the font's own that means the same as `f`. `nil` if the font has none.
+    private func appleSetting(_ b: borrowing FontBytes, _ f: FontFeature) -> (type: Int, selector: Int, isExclusive: Bool)? {
+        if f.tag == .aalt { return isExclusive(b, 17) == nil ? nil : (17, Int(f.value), true) }
+        // Already one of Apple's settings.
+        if f.tag.rawValue <= 0xFFFF { return isExclusive(b, Int(f.tag.rawValue)).map { (Int(f.tag.rawValue), Int(f.value), $0) } }
+        let i = partitionPoint(featureMappings.count) { featureMappings[$0].tag < f.tag.rawValue }
+        guard i < featureMappings.count, featureMappings[i].tag == f.tag.rawValue else { return nil }
+        let m = featureMappings[i]
+        // Small capitals used to be a letter case (type 3) before they got a type of their own.
+        guard let exclusive = isExclusive(b, Int(m.type)) ?? (m.type == 37 && m.on == 1 ? isExclusive(b, 3) : nil) else { return nil }
+        return (Int(m.type), Int(f.value != 0 ? m.on : m.off), exclusive)
+    }
+    /// Whether an entry in a chain's list of features is about a setting.
+    private static func isFor(_ type: Int, _ selector: Int, _ s: (type: Int, selector: Int)) -> Bool {
+        s.type == type && s.selector == selector || type == 3 && selector == 3 && s.type == 37 && s.selector == 1
+    }
+
+    /// The substitutions that a setting switches on.
+    func subtables(turnedOnBy feature: FontFeature, _ b: borrowing FontBytes) -> [AATSubtable] {
+        guard let s = appleSetting(b, feature) else { return [] }
+        var flags = [UInt32](repeating: 0, count: chains.count)
+        for c in chains.indices {
+            for i in 0..<chains[c].featureCount {
+                let r = chains[c].features &+ i &* 12
+                if Self.isFor(b.u16(r), b.u16(r &+ 2), (s.type, s.selector)) { flags[c] |= UInt32(truncatingIfNeeded: b.u32(r &+ 4)) }
+            }
+        }
+        return subtables[..<substitutionCount].filter { $0.features & flags[Int($0.chain)] != 0 }
+    }
+    /// Whether a substitution can begin at a glyph.
+    func starts(_ t: AATSubtable, _ b: borrowing FontBytes, _ glyph: Int, glyphCount: Int) -> Bool {
+        if t.kind == .noncontextual {
+            // Tables that are complete lists have the glyph itself where nothing changes.
+            let new = AATLookup.value(b, t.body, glyph, size: 2, glyphCount: glyphCount)
+            return new != 0 && new != glyph
+        }
+        if t.kind == .unknown { return false }
+        let table = t.body &+ t.offset(b, 1)
+        // Rules for any glyph, or for the start of a line, aren't about this one.
+        let c: Int
+        if t.isExtended {
+            let p = AATLookup.find(b, table, glyph, size: 2, glyphCount: glyphCount)
+            if p == 0 { return false }
+            c = b.u16(p)
+        } else {
+            let first = b.u16(table)
+            guard glyph >= first, glyph < first &+ b.u16(table &+ 2) else { return false }
+            c = b.u8(table &+ 4 &+ glyph &- first)
+        }
+        guard c >= 4, c < t.classCount else { return false }
+        return classBits[t.classBits &+ c &>> 6] &>> UInt64(c & 63) & 1 != 0
+    }
+
     private struct Setting { var type: Int; var selector: Int; var exclusive: Bool; var start: UInt32; var end: UInt32 }
 
     func map(_ b: borrowing FontBytes, features user: [FontFeature], language: LanguageTag) -> AATMap {
         var settings: [Setting] = []
         for f in user {
-            if f.tag == .aalt {
-                if isExclusive(b, 17) != nil {
-                    settings.append(Setting(type: 17, selector: Int(f.value), exclusive: true, start: f.start, end: f.end))
-                }
-                continue
-            }
-            let lo = partitionPoint(featureMappings.count) { featureMappings[$0].tag < f.tag.rawValue }
-            if f.tag.rawValue <= 0xFFFF {
-                // Already one of Apple's settings.
-                if let exclusive = isExclusive(b, Int(f.tag.rawValue)) { settings.append(Setting(type: Int(f.tag.rawValue), selector: Int(f.value), exclusive: exclusive, start: f.start, end: f.end)) }
-                continue
-            }
-            guard lo < featureMappings.count, featureMappings[lo].tag == f.tag.rawValue else { continue }
-            let m = featureMappings[lo]
-            // Small capitals used to be a letter case (type 3) before they got a type of their own.
-            var exclusive = isExclusive(b, Int(m.type))
-            if exclusive == nil, m.type == 37, m.on == 1 { exclusive = isExclusive(b, 3) }
-            guard let exclusive else { continue }
-            settings.append(Setting(type: Int(m.type), selector: Int(f.value != 0 ? m.on : m.off), exclusive: exclusive, start: f.start, end: f.end))
+            guard let s = appleSetting(b, f) else { continue }
+            settings.append(Setting(type: s.type, selector: s.selector, exclusive: s.isExclusive, start: f.start, end: f.end))
         }
         // Stretches of text between the points where settings change.
         var cuts: [UInt32] = [0]
@@ -521,9 +557,7 @@ extension AATProgram {
                     let r = chain.features &+ i &* 12
                     let type = b.u16(r), selector = b.u16(r &+ 2)
                     var on = false
-                    for s in list where (s.type == type && s.selector == selector) || (type == 3 && selector == 3 && s.type == 37 && s.selector == 1) {
-                        on = true; break
-                    }
+                    for s in list where Self.isFor(type, selector, s) { on = true; break }
                     if !on, type == 39, selector != 0 { on = matchesLanguage(b, selector &- 1, language) }
                     if on {
                         flags &= UInt32(truncatingIfNeeded: b.u32(r &+ 8))

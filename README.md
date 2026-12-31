@@ -36,7 +36,7 @@ let png = PNG.encode(bitmap)
 - **Smaller fonts**: subsets, single instances of variable fonts, WOFF and WOFF2, and fonts split for Incremental Font Transfer
 - **New fonts**: from outlines and OpenType feature files to a font, with axes, kerning, ligatures, marks, colours, formulas and hints
 - **Choosing fonts**: like the system, or by the rules in `fonts.conf` files
-- **For existing code**: Core Text's functions under their own names (`FontCoreText`), which draw into the contexts of [swift-cg](https://github.com/414141x0/swift-cg), a C interface (`FontCABI`), and `swift-shape` for the command line
+- **For existing code**: Core Text's functions under their own names (`FontCoreText`), also those that aren't in Apple's headers but that WebKit needs, drawing into the contexts of [swift-cg](https://github.com/414141x0/swift-cg); a C interface (`FontCABI`), and `swift-shape` for the command line
 
 The core modules compile as Embedded Swift with strict memory safety and contain no unsafe code; `Tools/audit.sh` checks that. The parts that talk to the system or to C are the exception.
 
@@ -61,7 +61,7 @@ On an Apple M4 Pro, on one core unless it says otherwise:
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-font.git", .upToNextMinor(from: "0.5.0"))
+.package(url: "https://github.com/414141x0/swift-font.git", .upToNextMinor(from: "0.5.3"))
 ```
 
 and `.product(name: "SwiftFont", package: "swift-font")` to the target. Needs Swift 6.4 and macOS 27. `FontGPU`, `FontCoreText` and the other modules are products of their own.

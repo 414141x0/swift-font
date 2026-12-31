@@ -17,19 +17,23 @@ import Sync
 private func descriptor(_ a: [String: Any], over old: FontDescriptor = FontDescriptor()) -> FontDescriptor {
     var d = old
     func text(_ k: String) -> String? { a[k] as? String }
-    if let v = text(kCTFontNameAttribute) ?? text(kCTFontDisplayNameAttribute) { d.name = v; d.index = nil }
-    if let v = text(kCTFontFamilyNameAttribute) { d.family = v; d.index = nil }
-    if let v = text(kCTFontStyleNameAttribute) { d.style = v; d.index = nil }
+    if let v = text(kCTFontNameAttribute) ?? text(kCTFontDisplayNameAttribute) { d.name = v; d.index = nil; d.own = nil }
+    if let v = text(kCTFontFamilyNameAttribute) { d.family = v; d.index = nil; d.own = nil }
+    if let v = text(kCTFontStyleNameAttribute) { d.style = v; d.index = nil; d.own = nil }
     if let v = number(a[kCTFontSizeAttribute]) { d.size = Float(v) }
     if let v = a[kCTFontMatrixAttribute] as? CGAffineTransform { d.matrix = AffineTransform2D(v) }
     if let t = a[kCTFontTraitsAttribute] as? [String: Any] {
-        if let v = t[kCTFontSymbolicTrait] as? CTFontSymbolicTraits ?? number(t[kCTFontSymbolicTrait]).map({ CTFontSymbolicTraits(rawValue: UInt32($0)) }) { d.traits = v }
+        if let v = t[kCTFontSymbolicTrait] as? CTFontSymbolicTraits ?? number(t[kCTFontSymbolicTrait]).flatMap({ UInt32(exactly: $0) }).map({ CTFontSymbolicTraits(rawValue: $0) }) {
+            d.traits = v
+            // What the descriptor said before about its weight doesn't hold any more.
+            if v.contains(.bold), let w = d.weight, w < 600 { d.weight = nil }
+        }
         if let v = number(t[kCTFontWeightTrait]) { d.weight = NormalizedTrait.weight(fromNormalized: Float(v)).rounded() }
         if let v = number(t[kCTFontWidthTrait]) { d.width = NormalizedTrait.width(fromNormalized: Float(v)).rounded() }
         if let v = number(t[kCTFontSlantTrait]), v > 0 { d.traits.insert(.italic) }
     }
     if let v = a[kCTFontVariationAttribute] as? [AnyHashable: Any] {
-        for (k, x) in v { if let tag = number(k.base), let x = number(x) { d = d.withVariation(Tag(rawValue: UInt32(tag)), Float(x)) } }
+        for (k, x) in v { if let tag = number(k.base).flatMap({ UInt32(exactly: $0) }), let x = number(x) { d = d.withVariation(Tag(rawValue: tag), Float(x)) } }
     }
     if let v = number(a[kCTFontOpticalSizeAttribute]) { d = d.withVariation(Tag.opsz, Float(v)) }
     if let v = a[kCTFontFeatureSettingsAttribute] as? [Any] {
@@ -38,29 +42,63 @@ private func descriptor(_ a: [String: Any], over old: FontDescriptor = FontDescr
     if let v = a[kCTFontCascadeListAttribute] as? [CTFontDescriptor] { d.cascade = v.map(\.descriptor) }
     if let v = a[kCTFontCharacterSetAttribute] as? CFCharacterSet { d.characters = v }
     if let v = a[kCTFontLanguagesAttribute] as? [String] { d.languages = v.map { LanguageTag($0) } }
+    if let v = text(kCTFontDescriptorLanguageAttribute) { d.language = LanguageTag(v) }
     return d
+}
+/// The same with what only Core Text knows of: fonts by their use, and where others may come from.
+private func described(_ a: [String: Any], over old: CTFontDescriptor = CTFontDescriptor(FontDescriptor())) -> CTFontDescriptor {
+    var a = a, d = old.descriptor, c = old.context
+    let names = [kCTFontNameAttribute, kCTFontDisplayNameAttribute, kCTFontFamilyNameAttribute, kCTFontStyleNameAttribute]
+    if let use = InterfaceUse(a) {
+        d = use.descriptor
+        d.size = use.size ?? old.descriptor.size; d.matrix = old.descriptor.matrix; d.language = old.descriptor.language
+        d.features = old.descriptor.features; d.capitals = old.descriptor.capitals; d.cascade = old.descriptor.cascade
+        c.use = use
+        for n in names { a[n] = nil }
+    } else if c.use != nil, names.contains(where: { a[$0] != nil }) {
+        // Another font altogether, which has a weight of its own.
+        d.family = nil; d.weight = nil; d.width = nil; d.traits = []
+        c.use = nil
+    }
+    d = descriptor(a, over: d)
+    if let use = c.use {
+        c.use = use.with(weight: d.query.weight, isItalic: d.traits.contains(.italic))
+        switch (a[kCTFontTraitsAttribute] as? [String: Any])?[kCTFontUIFontDesignTrait] as? String {
+        case kCTFontUIFontDesignSerif: d.family = "ui-serif"
+        case kCTFontUIFontDesignRounded: d.family = "ui-rounded"
+        case kCTFontUIFontDesignMonospaced: d.family = "ui-monospace"
+        case kCTFontUIFontDesignDefault: d.family = "system-ui"
+        default: break
+        }
+    }
+    let f = a[kCTFontFallbackOptionAttribute]
+    if let v = f as? CTFontFallbackOption ?? number(f).flatMap({ UInt(exactly: $0) }).map({ CTFontFallbackOption(rawValue: $0) }) { c.fallback = v }
+    return CTFontDescriptor(d, c)
 }
 
 public func CTFontDescriptorCreateWithNameAndSize(_ name: String, _ size: CGFloat) -> CTFontDescriptor {
-    CTFontDescriptor(FontDescriptor(name: name, size: size > 0 ? Float(size) : nil))
+    var a: [String: Any] = [kCTFontNameAttribute: name]
+    if size > 0 { a[kCTFontSizeAttribute] = size }
+    return described(a)
 }
-public func CTFontDescriptorCreateWithAttributes(_ attributes: [String: Any]) -> CTFontDescriptor { CTFontDescriptor(descriptor(attributes)) }
-public func CTFontDescriptorCreateCopyWithAttributes(_ original: CTFontDescriptor, _ attributes: [String: Any]) -> CTFontDescriptor { CTFontDescriptor(descriptor(attributes, over: original.descriptor)) }
+public func CTFontDescriptorCreateWithAttributes(_ attributes: [String: Any]) -> CTFontDescriptor { described(attributes) }
+public func CTFontDescriptorCreateCopyWithAttributes(_ original: CTFontDescriptor, _ attributes: [String: Any]) -> CTFontDescriptor { described(attributes, over: original) }
 /// `nil` if there is no such family.
 public func CTFontDescriptorCreateCopyWithFamily(_ original: CTFontDescriptor, _ family: String) -> CTFontDescriptor? {
     SystemFonts.shared.library.contains(family: family) ? CTFontDescriptor(original.descriptor.withFamily(family)) : nil
 }
 public func CTFontDescriptorCreateCopyWithSymbolicTraits(_ original: CTFontDescriptor, _ value: CTFontSymbolicTraits, _ mask: CTFontSymbolicTraits) -> CTFontDescriptor? {
-    var d = original.descriptor
+    var d = original.descriptor, c = original.context
     if d.family == nil { d.family = Font(d, in: .system)?.familyName }
     d = d.withTraits(value, mask: mask)
-    return Font(d, in: .system) == nil ? nil : CTFontDescriptor(d)
+    c.use = c.use?.with(weight: d.query.weight, isItalic: d.traits.contains(.italic))
+    return Font(d, in: .system) == nil ? nil : CTFontDescriptor(d, c)
 }
 public func CTFontDescriptorCreateCopyWithVariation(_ original: CTFontDescriptor, _ identifier: UInt32, _ value: CGFloat) -> CTFontDescriptor {
-    CTFontDescriptor(original.descriptor.withVariation(Tag(rawValue: identifier), Float(value)))
+    CTFontDescriptor(original.descriptor.withVariation(Tag(rawValue: identifier), Float(value)), original.context)
 }
 public func CTFontDescriptorCreateCopyWithFeature(_ original: CTFontDescriptor, _ type: Int, _ selector: Int) -> CTFontDescriptor {
-    CTFontDescriptor(original.descriptor.withFeature(.apple(type: type, selector: selector)))
+    CTFontDescriptor(original.descriptor.withFeature(.apple(type: type, selector: selector)), original.context)
 }
 
 /// All fonts that fit, the closest first. With `mandatoryAttributes`, only those have to be right.
@@ -99,13 +137,17 @@ public func CTFontDescriptorMatchFontDescriptorsWithProgressHandler(_ descriptor
 
 /// What a descriptor says itself.
 public func CTFontDescriptorCopyAttributes(_ d: CTFontDescriptor) -> [String: Any] {
-    let d = d.descriptor
-    var a: [String: Any] = [:]
-    a[kCTFontNameAttribute] = d.name; a[kCTFontFamilyNameAttribute] = d.family; a[kCTFontStyleNameAttribute] = d.style
+    let use = d.context.use, fallback = d.context.fallback, d = d.descriptor
+    var a: [String: Any] = use?.attributes ?? [:]
+    if use == nil { a[kCTFontNameAttribute] = d.name; a[kCTFontFamilyNameAttribute] = d.family; a[kCTFontStyleNameAttribute] = d.style }
     a[kCTFontSizeAttribute] = d.size.map { Double($0) }; a[kCTFontMatrixAttribute] = d.matrix.map { CGAffineTransform($0) }
-    var t: [String: Any] = [:]
-    if !d.traits.isEmpty { t[kCTFontSymbolicTrait] = d.traits.rawValue }
-    if let w = d.weight { t[kCTFontWeightTrait] = Double(NormalizedTrait.weight(w)) }
+    var t = a[kCTFontTraitsAttribute] as? [String: Any] ?? [:]
+    if use == nil {
+        if !d.traits.isEmpty { t[kCTFontSymbolicTrait] = d.traits.rawValue }
+        if let w = d.weight { t[kCTFontWeightTrait] = Double(NormalizedTrait.weight(w)) }
+    } else if let design = ["ui-serif": kCTFontUIFontDesignSerif, "ui-rounded": kCTFontUIFontDesignRounded, "ui-monospace": kCTFontUIFontDesignMonospaced][d.family] {
+        t[kCTFontUIFontDesignTrait] = design
+    }
     if let w = d.width { t[kCTFontWidthTrait] = Double(NormalizedTrait.width(w)) }
     if !t.isEmpty { a[kCTFontTraitsAttribute] = t }
     if !d.variation.isEmpty { a[kCTFontVariationAttribute] = variation(d.variation) }
@@ -113,6 +155,8 @@ public func CTFontDescriptorCopyAttributes(_ d: CTFontDescriptor) -> [String: An
     if !d.cascade.isEmpty { a[kCTFontCascadeListAttribute] = d.cascade.map { CTFontDescriptor($0) } }
     if let c = d.characters { a[kCTFontCharacterSetAttribute] = c }
     if !d.languages.isEmpty { a[kCTFontLanguagesAttribute] = d.languages.map(\.string) }
+    if !d.language.isEmpty { a[kCTFontDescriptorLanguageAttribute] = d.language.string }
+    if fallback != .default { a[kCTFontFallbackOptionAttribute] = Int(fallback.rawValue) }
     return a
 }
 /// What a descriptor says, or else what the font that fits it best is like.
@@ -120,7 +164,11 @@ public func CTFontDescriptorCopyAttribute(_ d: CTFontDescriptor, _ attribute: St
     let key = attribute
     if let v = CTFontDescriptorCopyAttributes(d)[key], key != kCTFontTraitsAttribute { return v }
     guard let f = Font(d.descriptor, in: .system) else { return nil }
-    let font = CTFont(f)
+    let font = CTFont(f), path = f.descriptor.index.flatMap { SystemFonts.shared.file($0) }.flatMap { $0.path.isEmpty ? nil : $0.path }
+    if d.context.use != nil {
+        if key == kCTFontFamilyNameAttribute { return InterfaceUse.family }
+        if key == kCTFontDisplayNameAttribute { return "System Font " + (f.name(.style) ?? "Regular") }
+    }
     switch key {
     case kCTFontNameAttribute: return f.postScriptName
     case kCTFontDisplayNameAttribute: return f.displayName
@@ -131,7 +179,12 @@ public func CTFontDescriptorCopyAttribute(_ d: CTFontDescriptor, _ attribute: St
     case kCTFontCharacterSetAttribute: return CTFontCopyCharacterSet(font)
     case kCTFontLanguagesAttribute: return CTFontCopySupportedLanguages(font)
     case kCTFontFeaturesAttribute: return CTFontCopyFeatures(font)
-    case kCTFontURLAttribute: return f.descriptor.index.flatMap { SystemFonts.shared.file($0) }.flatMap { $0.path.isEmpty ? nil : URL(fileURLWithPath: $0.path) }
+    case kCTFontURLAttribute: return path.map { URL(fileURLWithPath: $0) }
+    case kCTFontReferenceURLAttribute: return path.map { URL($0, "postscript-name=" + f.postScriptName) }
+    case kCTFontPostScriptNameAttribute: return f.postScriptName
+    case kCTFontUserInstalledAttribute: return f.descriptor.index.map { SystemFonts.shared.isUserInstalled($0) } ?? false
+    case kCTFontCSSWeightAttribute: return Double(f.weight)
+    case kCTFontCSSWidthAttribute: return Double(f.width)
     case kCTFontFormatAttribute:
         let isTrueType = f.file.hasTable(.glyf), hasOutlines = isTrueType || f.file.hasTable(.cff) || f.file.hasTable(.cff2)
         let isOpenType = f.file.hasTable(.gsub) || f.file.hasTable(.gpos) || f.file.hasTable(Tag("DSIG"))
@@ -197,6 +250,14 @@ public func CTFontCollectionCopyFontAttributes(_ c: CTFontCollection, _ names: S
 
 // MARK: - Font manager
 
+/// Takes note of fonts that have been installed or removed since the last time, and returns whether there are any. `postFontChangeNotification` tells the others too.
+@discardableResult
+public func CTFontManagerEnableAllUserFonts(_ postFontChangeNotification: Bool) -> Bool {
+    let isNew = SystemFonts.shared.refresh()
+    if isNew, postFontChangeNotification { SystemUser.notify(kCTFontManagerRegisteredFontsChangedNotification) }
+    return isNew
+}
+
 /// Fonts that this program has added: where they came from and their numbers in the library.
 private struct Registered: Sendable { var url: URL?; var fonts: [Int] }
 private let registered = Mutex<[Registered]>([])
@@ -227,14 +288,12 @@ public func CTFontManagerCreateFontDescriptorsFromURL(_ fileURL: URL) -> [CTFont
     return all.isEmpty ? nil : all
 }
 extension FontDescriptor { fileprivate func with(_ name: String) -> FontDescriptor { with { $0.name = name; $0.size = nil } } }
-/// The fonts can be used by their descriptors at once.
-public func CTFontManagerCreateFontDescriptorsFromData(_ data: [UInt8]) -> [CTFontDescriptor] {
-    faces(data).map { f in
-        let i = SystemFonts.shared.add(f.face.shaping.face)
-        return CTFontDescriptor(f.descriptor.with(f.postScriptName).at(i))
-    }
-}
-public func CTFontManagerCreateFontDescriptorFromData(_ data: [UInt8]) -> CTFontDescriptor? { CTFontManagerCreateFontDescriptorsFromData(data).first }
+/// The fonts can be used by their descriptors at once. Nobody else finds them: neither their names nor other fonts lead to them.
+public func CTFontManagerCreateFontDescriptorsFromData(_ data: [UInt8]) -> [CTFontDescriptor] { faces(data).map { CTFontDescriptor(FontDescriptor($0.face.shaping.face)) } }
+/// For files with several fonts, the first.
+public func CTFontManagerCreateFontDescriptorFromData(_ data: [UInt8]) -> CTFontDescriptor? { (try? ShapingFace(data: data)).map { CTFontDescriptor(FontDescriptor($0)) } }
+/// The same as `CTFontManagerCreateFontDescriptorFromData`. Core Text has another reader for fonts that come from strangers; here there is only one, and it is memory-safe.
+public func CTFontManagerCreateMemorySafeFontDescriptorFromData(_ data: [UInt8]) -> CTFontDescriptor? { CTFontManagerCreateFontDescriptorFromData(data) }
 
 /// Makes the fonts of a file known to this program. Only `.process` is possible: the other scopes belong to the system's own font service.
 private func register(_ url: URL, _ scope: CTFontManagerScope) -> CFError? {

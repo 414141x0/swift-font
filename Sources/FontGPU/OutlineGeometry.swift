@@ -4,22 +4,23 @@
 import FontCore
 import FontGraphics
 import FontParser
+import Shaders
 
-/// A glyph as the shader sees it: 32 bytes.
-struct OutlineHeader {
-    /// Where the bands are, followed by the pieces.
-    var data: UInt64
+/// A glyph as it is on the GPU: 32 bytes. Shaders read the same structs.
+struct OutlineHeader: BitwiseCopyable {
+    /// The bands, followed by the pieces, which are as large.
+    var data = StoredArray<OutlineEncoder.Band>(address: 0, count: 0)
+    var bands: UInt16, bandHeight: UInt16
     /// The lower left corner in font units, and how many of them a step of the grid is.
     var low: SIMD2<Float>, step: Float
-    /// Size in steps.
-    var width: UInt16, height: UInt16
-    var bands: UInt16, bandHeight: UInt16
+    /// Its width and height in steps.
+    var size: SIMD2<UInt16>
 
     /// As it is in memory. Of arrays of numbers it is certain that there are no gaps in them.
     typealias Words = InlineArray<8, UInt32>
     var words: Words {
-        [UInt32(truncatingIfNeeded: data), UInt32(truncatingIfNeeded: data &>> 32), low.x.bitPattern, low.y.bitPattern, step.bitPattern,
-         UInt32(width) | UInt32(height) &<< 16, UInt32(bands) | UInt32(bandHeight) &<< 16, 0]
+        [UInt32(truncatingIfNeeded: data.address), UInt32(truncatingIfNeeded: data.address &>> 32), data.count, UInt32(bands) | UInt32(bandHeight) &<< 16,
+         low.x.bitPattern, low.y.bitPattern, step.bitPattern, UInt32(size.x) | UInt32(size.y) &<< 16]
     }
 }
 
@@ -170,7 +171,7 @@ struct OutlineEncoder: OutlineSink {
             let part = area.magnitude / max((Float(right) - Float(left)) * (top - bottom), 1)
             bands.append(Band(first: UInt32(from), count: UInt16(clamping: to &- from), left: left, right: right, density: UInt16(min(part, 1) * 65_535)))
         }
-        return OutlineHeader(data: 0, low: low, step: step, width: UInt16(clamping: width), height: UInt16(clamping: height), bands: UInt16(n), bandHeight: UInt16(clamping: tall))
+        return OutlineHeader(bands: UInt16(n), bandHeight: UInt16(clamping: tall), low: low, step: step, size: SIMD2(UInt16(clamping: width), UInt16(clamping: height)))
     }
 
     /// The area between a piece and the line x = `left`, from `bottom` to `top`. Three lines instead of the parabola are good enough: this is for glyphs of a few pixels.

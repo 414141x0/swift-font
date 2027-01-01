@@ -6,6 +6,8 @@ import FontDrawing
 import FontGraphics
 import FontLayout
 import GPU
+import ShaderDialect
+import Shaders
 
 /// The sprites of a frame.
 public struct SpriteBatch: Sendable {
@@ -59,7 +61,7 @@ public struct SpriteRenderer<Device: GPUDevice>: ~Copyable {
         precondition(pageSize > 0)
         self.pageSize = pageSize
         self.device = device
-        pipeline = try device.makePipeline(GPUPipelineDescriptor(source: SpriteShader.metal, vertex: "sprite_vertex", fragment: "sprite_fragment", target: target))
+        pipeline = try device.makePipeline(GPUPipelineDescriptor(vertex: SpriteShader.corners, fragment: SpriteShader.pixels, target: target))
     }
 
     /// Sends what is new in the atlases to the GPU. Only what has changed is copied.
@@ -90,7 +92,7 @@ public struct SpriteRenderer<Device: GPUDevice>: ~Copyable {
     /// Everything needed to draw a batch on something `width` by `height` pixels big. Give it to the device with what you submit next.
     public mutating func command(for batch: SpriteBatch, width: Int, height: Int) throws(GPUError) -> GPUDraw {
         // The arguments: the sprites, the size of the target, and 16 places for textures of each kind.
-        var arguments = GPUArguments(try device.temporary(batch.records.span), SIMD2(Float(width), Float(height)))
+        var arguments = GPUArguments(try device.temporary(batch.records.span).bound(to: SpriteShader.Sprite.self), SIMD2(Float(width), Float(height)))
         // Places without a texture are never read.
         for list in [masks, colors] {
             for i in 0..<SpriteRendererLimits.pages { arguments.append(i < list.count ? list[i] : .none) }
@@ -105,57 +107,40 @@ public enum SpriteRendererLimits {
 }
 
 enum SpriteShader {
-    /// Textures are found by their 64-bit addresses, so there is nothing to bind.
-    static let metal: String = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct Sprite {
-        float4 frame;   // pixels on the target: x, y, width, height
-        float4 source;  // pixels in the atlas
-        float4 color;   // premultiplied
-        uint kind;      // 0 coverage, 1 distances, 2 colours
-        uint page;
-        float range;    // pixels on the target from the edge to the largest distance
-        uint unused;
-    };
-
+    /// A `SpriteBatch.Record`.
+    struct Sprite: BitwiseCopyable {
+        /// Left, top, width and height: in pixels of the target, and of the atlas.
+        var frame: SIMD4<Float>, source: SIMD4<Float>
+        /// Multiplied by its opacity.
+        var color: SIMD4<Float>
+        /// 0 for how much is covered, 1 for distances, and 2 for colours.
+        var kind: UInt32, page: UInt32
+        /// Pixels of the target from the edge to the largest distance.
+        var range: Float, unused: Float
+    }
     struct Arguments {
-        const device Sprite* sprites;
-        float2 size;
-        texture2d<float> masks[16];
-        texture2d<float> colors[16];
-    };
-
-    struct Corner {
-        float4 position [[position]];
-        float2 at;
-        float4 color [[flat]];
-        float4 limits [[flat]];
-        uint2 which [[flat]];
-        float range [[flat]];
-    };
-
-    vertex Corner sprite_vertex(uint v [[vertex_id]], uint i [[instance_id]], constant Arguments& a [[buffer(0)]]) {
-        const device Sprite& s = a.sprites[i];
-        float2 unit = float2(v & 1, v >> 1), p = s.frame.xy + unit * s.frame.zw;
-        Corner c;
-        c.position = float4(p.x / a.size.x * 2 - 1, 1 - p.y / a.size.y * 2, 0, 1);
-        c.at = s.source.xy + unit * s.source.zw;
-        c.color = s.color;
-        c.limits = float4(s.source.xy + 0.5, s.source.xy + s.source.zw - 0.5);
-        c.which = uint2(s.kind, s.page);
-        c.range = s.range;
-        return c;
+        let sprites: Reads<Sprite>, size: float2, masks: Textures<Float>, colors: Textures<Float>
+        init(_ p: some ShaderInputs) {
+            sprites = p.reads(of: Sprite.self); size = p.value()
+            masks = p.textures(of: Float.self, count: SpriteRendererLimits.pages); colors = p.textures(of: Float.self, count: SpriteRendererLimits.pages)
+        }
     }
+    struct Corner: Varyings {
+        var at = float2(), color = float4(), limits = float4(), which = uint2(), range = float()
+        mutating func visit(_ v: inout VaryingVisitor) { v.straight(&at); v.flat(&color); v.flat(&limits); v.flat(&which); v.flat(&range) }
+    }
+    static let corners = Shader.vertex("sprite_corners") { v in
+        let a = Arguments(v), s = a.sprites[v.instance], unit = float2(float(v.vertex & 1), float(v.vertex >> 1)), frame = s.frame, source = s.source, p = frame.xy + unit * frame.zw
+        let limits = float4(source.xy + 0.5, source.xy + source.zw - 0.5), place = float4(p.x / a.size.x * 2 - 1, 1 - p.y / a.size.y * 2, 0, 1)
+        return (place, Corner(at: source.xy + unit * source.zw, color: s.color, limits: limits, which: uint2(s.kind, s.page), range: s.range))
+    }
+    static let pixels = Shader.fragment("sprite_pixels", of: Corner.self) { pixel($1, Arguments($0)) }
 
-    fragment float4 sprite_fragment(Corner c [[stage_in]], constant Arguments& a [[buffer(0)]]) {
-        constexpr sampler smooth(coord::pixel, filter::linear, address::clamp_to_edge);
-        if (c.which.x == 0) { return c.color * a.masks[c.which.y].read(uint2(c.at)).r; }
-        if (c.which.x == 2) { return a.colors[c.which.y].read(uint2(c.at)) * c.color.a; }
+    @OnGPU private static func pixel(_ c: Corner, _ a: Arguments) -> float4 {
+        if c.which.x == 0 { return c.color * a.masks[c.which.y][uint2(c.at)].r }
+        if c.which.x == 2 { return a.colors[c.which.y][uint2(c.at)] * c.color.a }
         // Neighbours in the atlas must not show at the edges.
-        float d = a.masks[c.which.y].sample(smooth, clamp(c.at, c.limits.xy, c.limits.zw)).r;
-        return c.color * saturate((d * 255 - 128) / 127 * c.range + 0.5);
+        let d = a.masks[c.which.y].sample(clamp(c.at, c.limits.xy, c.limits.zw), Sampler(.linear, inPixels: true)).r
+        return c.color * saturate((d * 255 - 128) / 127 * c.range + 0.5)
     }
-    """
 }

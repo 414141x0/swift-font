@@ -8,6 +8,7 @@ import FontLayout
 import FontParser
 import FontShaper
 import GPU
+import Shaders
 
 /// The glyphs of a frame, each with its place. It stays valid for as long as `OutlineRenderer.generation` stays the same, so what only moves or grows needs no new one.
 public struct OutlineBatch: Sendable {
@@ -148,7 +149,7 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
     public init(_ device: Device, target: GPUPixelFormat = .bgra8, memoryLimit: Int = 32 << 20) throws(GPUError) {
         self.device = device
         limit = memoryLimit
-        pipeline = try device.makePipeline(GPUPipelineDescriptor(source: OutlineShader.metal, vertex: "outline_vertex", fragment: "outline_fragment", target: target))
+        pipeline = try device.makePipeline(GPUPipelineDescriptor(vertex: OutlineShader.corners, fragment: OutlineShader.pixels, target: target))
     }
 
     /// Call it between frames. Fonts that aren't used any more are forgotten. If outlines take too much memory they are thrown away, and `generation` goes up.
@@ -181,7 +182,7 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
         precondition(batch.count == 0 || batch.generation == generation, "the batch has outlines that are gone")
         while let new = store.waiting.last {
             var header = new.header
-            header.data = try arena.append(store.words.span.extracting(new.words).bytes, with: device).rawValue
+            header.data = try arena.append(store.words.span.extracting(new.words).bytes, with: device).bound(to: OutlineEncoder.Band.self).stored
             store.headers[new.glyph] = header.words
             store.waiting.removeLast()
         }
@@ -197,121 +198,9 @@ public struct OutlineRenderer<Device: GPUDevice>: ~Copyable {
             if let table, sent < headers.count { try device.write(headers.span.extracting(sent...), to: table[sent...]) }
             sent = headers.count
         }
+        guard let table else { throw .outOfMemory }
         return GPUDraw(pipeline, instanceCount: batch.count, GPUArguments(
-            try device.temporary(batch.records.span), table?.pointer ?? .null,
+            try device.temporary(batch.records.span).bound(to: OutlineShader.Place.self), table.bound(to: OutlineHeader.self),
             SIMD4(camera.xx, camera.yx, camera.xy, camera.yy), SIMD2(camera.dx, camera.dy), SIMD2(Float(width), Float(height))))
     }
-}
-
-enum OutlineShader {
-    /// Outlines are found by their addresses, so there is nothing to bind.
-    static let metal: String = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct Band { uint first; ushort count, left, right, density; };
-    struct Piece { packed_ushort2 a, b, c; };
-    struct Glyph {
-        const device Band* bands;   // the pieces come right behind them
-        float2 low;                 // font units
-        float step;
-        ushort2 size;               // steps
-        ushort count, tall;         // bands, and steps in each
-        uint unused;
-    };
-    struct Place { float4 matrix; float2 origin; uint glyph; uint color; };
-    struct Arguments {
-        const device Place* places;
-        const device Glyph* glyphs;
-        float4 camera;
-        float2 shift, size;
-    };
-    struct Corner {
-        float4 position [[position]];
-        float2 at;                  // steps from the lower left corner of the glyph
-        half4 color [[flat]];
-        float2 pixel [[flat]];      // how many steps a pixel is wide and high
-        uint glyph [[flat]];
-    };
-
-    vertex Corner outline_vertex(uint v [[vertex_id]], uint i [[instance_id]], constant Arguments& a [[buffer(0)]]) {
-        const device Place& p = a.places[i];
-        const device Glyph& g = a.glyphs[p.glyph];
-        float2x2 camera = float2x2(a.camera.xy, a.camera.zw);
-        float2x2 m = camera * float2x2(p.matrix.xy, p.matrix.zw) * g.step;
-        float2 origin = camera * p.origin + a.shift;
-        // Back from pixels to steps. For a turned glyph the pixel is turned instead, which changes next to nothing.
-        float d = m[0].x * m[1].y - m[1].x * m[0].y;
-        float2x2 back = abs(d) > 1e-30 ? float2x2(m[1].y, -m[0].y, -m[1].x, m[0].x) * (1 / d) : float2x2(0);
-        float2 row0 = float2(back[0].x, back[1].x), row1 = float2(back[0].y, back[1].y);
-        // Pixels that are touched only a little count as well.
-        float2 pad = 0.625 * float2(abs(row0.x) + abs(row0.y), abs(row1.x) + abs(row1.y));
-        float2 at = mix(-pad, float2(g.size) + pad, float2(v & 1, v >> 1));
-        float2 place = m * (at + g.low / g.step) + origin;
-        Corner c;
-        c.position = float4(place.x / a.size.x * 2 - 1, 1 - place.y / a.size.y * 2, 0, 1);
-        if (d == 0) { c.position = float4(2, 2, 0, 1); }
-        c.at = at;
-        c.color = half4(unpack_unorm4x8_to_float(p.color));
-        c.pixel = float2(length(row0), length(row1));
-        c.glyph = p.glyph;
-        return c;
-    }
-
-    /// The area left of a piece and inside the box from (-half.x, low) to (half.x, high), with a sign for the direction.
-    static float area(float2 q1, float2 q2, float2 q3, float low, float high, float wide) {
-        float2 b = q2 - q1, a = q3 - q2 - b;
-        bool2 up = q3 >= q1;
-        // The times at which it gets to the bottom and top (or the other way round) and to the left and right.
-        // It never turns around, so the slope there has the sign it has everywhere, and nothing cancels out.
-        float4 v = float4(up.y ? low : high, up.y ? high : low, up.x ? -wide : wide, up.x ? wide : -wide) - q1.yyxx;
-        float4 bb = b.yyxx, aa = a.yyxx, sign = select(float4(-1), float4(1), up.yyxx);
-        float4 t = saturate(v * sign / max(abs(bb) + sqrt(max(bb * bb + aa * v, 0)), 1e-20));
-        float t0 = t.x, t1 = max(t.y, t0), left = clamp(t.z, t0, t1), right = clamp(t.w, left, t1);
-        // Between the sides: the integral of (x + wide) dy, which is a cubic polynomial around the middle.
-        float m = (left + right) * 0.5, h = (right - left) * 0.5;
-        float2 slope = 2 * (a * m + b);
-        float x = (a.x * m + 2 * b.x) * m + q1.x + wide;
-        float sum = 2 * h * (x * slope.y + h * h * (1.0 / 3) * (a.x * slope.y + 2 * a.y * slope.x));
-        // To the right of the box the full width counts.
-        float r0 = up.x ? right : t0, r1 = up.x ? t1 : left;
-        return sum + 2 * wide * (r1 - r0) * (a.y * (r0 + r1) + 2 * b.y);
-    }
-
-    fragment half4 outline_fragment(Corner c [[stage_in]], constant Arguments& a [[buffer(0)]]) {
-        const device Glyph& g = a.glyphs[c.glyph];
-        const device Band* bands = g.bands;
-        int count = g.count;
-        float tall = g.tall;
-        float2 wide = c.pixel * 0.5;
-        int first = clamp(int((c.at.y - wide.y) / tall), 0, count - 1), last = clamp(int((c.at.y + wide.y) / tall), 0, count - 1);
-        float sum = 0;
-        if (all(c.pixel > float2(g.size))) {
-            // The whole glyph is less than a pixel: averages are enough.
-            for (int k = first; k <= last; k++) {
-                Band b = bands[k];
-                float high = max(min(c.at.y + wide.y, (k + 1) * tall) - max(c.at.y - wide.y, k * tall), 0.0);
-                sum += high * max(min(c.at.x + wide.x, float(b.right)) - max(c.at.x - wide.x, float(b.left)), 0.0) * b.density * (1.0 / 65535);
-            }
-        } else {
-            const device Piece* pieces = reinterpret_cast<const device Piece*>(bands + count);
-            for (int k = first; k <= last; k++) {
-                Band b = bands[k];
-                float low = max(-wide.y, k * tall - c.at.y), high = min(wide.y, (k + 1) * tall - c.at.y);
-                if (high <= low) { continue; }
-                const device Piece* p = pieces + b.first;
-                const device Piece* end = p + b.count;
-                for (; p < end; p++) {
-                    float2 q1 = float2(ushort2(p->a)) - c.at, q3 = float2(ushort2(p->c)) - c.at;
-                    if (max(q1.x, q3.x) <= -wide.x) { break; }
-                    float y1 = clamp(q1.y, low, high), y3 = clamp(q3.y, low, high);
-                    if (y1 == y3) { continue; }
-                    if (min(q1.x, q3.x) >= wide.x) { sum += (y3 - y1) * c.pixel.x; continue; }
-                    sum += area(q1, float2(ushort2(p->b)) - c.at, q3, low, high, wide.x);
-                }
-            }
-        }
-        return c.color * half(min(abs(sum) / (c.pixel.x * c.pixel.y), 1.0));
-    }
-    """
 }

@@ -19,7 +19,11 @@ flags=(-O -wmo -package-name SwiftFont -parse-as-library -swift-version 6 -enabl
        -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out -I $root/.build/checkouts/swift-parallel/Sources/CParallel -I $root/.build/checkouts/swift-sync/Sources/CSync/include)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages $root/.build/checkouts $root:h)
-targets=(Sync SIMDKit Parallel GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
+# The program that writes `@OnGPU` and `@Drawing` down runs on this machine, and is no part of an app.
+plugin=($^packages/swift-shaders/Sources/ShaderDialectPlugin(N))
+$swiftc -O -swift-version 6 -parse-as-library -module-name ShaderDialectPlugin -o $out/plugin $plugin[1]/*.swift
+flags+=(-load-plugin-executable $out/plugin#ShaderDialectPlugin)
+targets=(Sync SIMDKit Parallel ShaderIR Shaders ShaderDialect GPU Raster CG PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontSubsetter FontBuilding FontLayout FontRules FontDrawing FontText FontGPU)
 failed=0
 for m in $targets; do
     # `Sync` has what the others needn't say, and an audit of its own.
